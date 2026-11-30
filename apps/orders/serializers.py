@@ -212,6 +212,8 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
+    invoice_status = serializers.SerializerMethodField()
+    invoice_number = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -228,6 +230,13 @@ class OrderSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def get_invoice_status(self, obj):
+        return hasattr(obj, "invoice")
+
+    def get_invoice_number(self, obj):
+        return obj.invoice.invoice_number if hasattr(obj, "invoice") else None
+
 
 
 class ReturnItemSerializer(serializers.ModelSerializer):

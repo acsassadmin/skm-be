@@ -385,7 +385,7 @@ class OrderView(APIView):
     pagination_class = StandardPagination
 
     def _base_queryset(self, request):
-        qs = Order.objects.prefetch_related("items", "items__product").order_by("-created_at")
+        qs = Order.objects.select_related("invoice").prefetch_related("items", "items__product").order_by("-created_at")
         if request.user.is_staff or request.user.is_superuser:
             return qs
         return qs.filter(user=request.user)
