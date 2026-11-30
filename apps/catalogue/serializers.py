@@ -306,12 +306,14 @@ class ProductReviewSerializer(serializers.ModelSerializer):
         required=False,
     )
     user_name = serializers.CharField(source="user.full_name", read_only=True)
+    product_name = serializers.CharField(source = "product.name",read_only = True)
 
     class Meta:
         model = ProductReview
         fields = [
             "id",
             "product",
+            "product_name",
             "user",
             "user_name",
             "order_item",
