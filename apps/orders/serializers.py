@@ -213,7 +213,8 @@ class OrderItemSerializer(serializers.ModelSerializer):
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     invoice_status = serializers.SerializerMethodField()
-    invoice_number = serializers.SerializerMethodField()
+    invoice_number = serializers.SerializerMethodField() 
+    
 
     class Meta:
         model = Order
