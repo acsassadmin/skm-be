@@ -1,17 +1,18 @@
+from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth import authenticate, get_user_model
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
+
 from .models import *
-from django.contrib.auth.password_validation import validate_password
 
 User = get_user_model()
-
 
 class RoleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Role
         fields = "__all__"
         read_only_fields = ["id", "created_at"]
+        
     def validate(self, attrs):
         name = attrs.get("name", getattr(self.instance, "name", ""))
         raw_code = attrs.get("code")
@@ -31,6 +32,7 @@ class RoleSerializer(serializers.ModelSerializer):
 
         attrs["code"] = generated_code
         return attrs
+    
 class ModuleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Module
@@ -83,8 +85,6 @@ class UserSerializer(serializers.ModelSerializer):
             "date_joined",
         ]
         read_only_fields = ["id", "date_joined", "is_email_verified", "is_phone_verified"]
-
-
 
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
@@ -151,9 +151,7 @@ class RegisterSerializer(serializers.ModelSerializer):
                 pincode=pincode,
                 is_default=True,
             )
-
         return user
-
 
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()
@@ -230,7 +228,6 @@ class UserAddressSerializer(serializers.ModelSerializer):
     
 class ForgotPasswordSerializer(serializers.Serializer):
     email = serializers.EmailField()
-
 
 class ResetPasswordSerializer(serializers.Serializer):
     uid = serializers.CharField()

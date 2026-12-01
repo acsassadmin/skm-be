@@ -1,9 +1,8 @@
 from django.contrib.auth.models import AbstractUser
 from django.db import models
-import secrets
-from datetime import timedelta
 from django.utils import timezone
 from django.utils.text import slugify
+
 class Role(models.Model):
     """
     Dynamic Role table.
@@ -40,7 +39,7 @@ class RoleModulePermission(models.Model):
     
     role = models.ForeignKey(Role, on_delete=models.CASCADE, related_name="module_permissions")
     module = models.ForeignKey(Module, on_delete=models.CASCADE, related_name="role_permissions")
-
+    
     is_view = models.BooleanField(default=True)
     is_upload = models.BooleanField(default=False)    
     is_update = models.BooleanField(default=False)    
@@ -52,6 +51,7 @@ class RoleModulePermission(models.Model):
 
     def __str__(self):
         return f"{self.role.code} -> {self.module.name}"
+    
 class User(AbstractUser):
     email = models.EmailField(unique=True)
     phone = models.CharField(max_length=15, blank=True, db_index=True)
@@ -96,8 +96,6 @@ class OTPVerification(models.Model):
     is_used = models.BooleanField(default=False)
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
-
-    
 
     def is_valid(self) -> bool:
         return not self.is_used and timezone.now() <= self.expires_at
