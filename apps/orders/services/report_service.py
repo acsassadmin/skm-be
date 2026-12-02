@@ -1,5 +1,6 @@
 # apps/orders/services/report_service.py
 import calendar
+from collections import defaultdict
 from datetime import datetime, time
 from decimal import Decimal
 from io import BytesIO
@@ -215,24 +216,44 @@ def build_sales_report_data(
     ]
 
     # 7. Time-series trend
-    trunc_fn = TruncMonth("created_at") if period == "annual" else TruncDate("created_at")
-    trend_rows = (
-        valid_orders_qs.annotate(bucket=trunc_fn)
-        .values("bucket")
-        .annotate(
-            orders_count=Count("id"),
-            revenue=Coalesce(Sum("total_amount"), zero),
-        )
-        .order_by("bucket")
-    )
+    # trunc_fn = TruncMonth("created_at") if period == "annual" else TruncDate("created_at")
+    # trend_rows = (
+    #     valid_orders_qs.annotate(bucket=trunc_fn)
+    #     .values("bucket")
+    #     .annotate(
+    #         orders_count=Count("id"),
+    #         revenue=Coalesce(Sum("total_amount"), zero),
+    #     )
+    #     .order_by("bucket")
+    # )
+    # sales_trend = [
+    #     {
+    #         "date": row["bucket"].strftime("%Y-%m" if period == "annual" else "%Y-%m-%d"),
+    #         "orders_count": row["orders_count"],
+    #         "revenue": str(row["revenue"]),
+    #     }
+    #     for row in trend_rows
+    #     if row["bucket"] is not None
+    # ]
+    
+    trend_buckets = defaultdict(lambda: {"orders_count": 0, "revenue": zero})
+    fmt = "%Y-%m" if period == "annual" else "%Y-%m-%d"
+
+    for created_at, total_amount in valid_orders_qs.values_list("created_at", "total_amount"):
+        if created_at is None:
+            continue
+        local_dt = timezone.localtime(created_at) if timezone.is_aware(created_at) else created_at
+        key = local_dt.strftime(fmt)
+        trend_buckets[key]["orders_count"] += 1
+        trend_buckets[key]["revenue"] += total_amount or zero
+
     sales_trend = [
         {
-            "date": row["bucket"].strftime("%Y-%m" if period == "annual" else "%Y-%m-%d"),
-            "orders_count": row["orders_count"],
-            "revenue": str(row["revenue"]),
+            "date": date_key,
+            "orders_count": bucket["orders_count"],
+            "revenue": str(bucket["revenue"]),
         }
-        for row in trend_rows
-        if row["bucket"] is not None
+        for date_key, bucket in sorted(trend_buckets.items())
     ]
 
     return {
