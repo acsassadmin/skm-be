@@ -615,12 +615,12 @@ class UserView(APIView):
     )
     def get(self, request):
         user_id = request.query_params.get("id")
-        base_qs = User.objects.prefetch_related("roles", "addresses").order_by("-date_joined")
+        base_qs = User.objects.select_related("intern_profile").prefetch_related("roles", "addresses").order_by("-date_joined")
 
         if user_id:
             try:
                 obj = base_qs.get(id=user_id)
-                serializer = UserSerializer(obj)
+                serializer = UserSerializer(obj, context={"request": request})
                 return success_response(
                     data=serializer.data,
                     message="User retrieved successfully.",
@@ -641,7 +641,7 @@ class UserView(APIView):
         if is_approved is not None and is_approved != "":
             queryset = queryset.filter(is_approved=is_approved.lower() == "true")
 
-        serializer = UserSerializer(queryset.distinct(), many=True)
+        serializer = UserSerializer(queryset.distinct(), many=True, context={"request": request})
         return success_response(
             data=serializer.data,
             message="Users retrieved successfully.",
