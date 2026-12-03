@@ -64,14 +64,8 @@ class RoleModulePermissionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "role_name", "role_code", "module_name", "navigate_route"]
 
-class InternProfileSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = InternProfile
-        fields = ["college_name", "course", "resume"]
-        
 class UserSerializer(serializers.ModelSerializer):
     role_details = RoleSerializer(source="roles", many=True, read_only=True)
-    intern_profile = InternProfileSerializer(read_only=True)
 
     class Meta:
         model = User
@@ -83,7 +77,6 @@ class UserSerializer(serializers.ModelSerializer):
             "phone",
             "roles",
             "role_details",
-            "intern_profile",
             "is_email_verified",
             "is_phone_verified",
             "is_approved",
@@ -96,37 +89,17 @@ class UserSerializer(serializers.ModelSerializer):
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
     role_code = serializers.CharField(write_only=True, required=False, default="CUSTOMER")
-    
-    # Optional address fields (used by DEALER / CUSTOMER / INTERN if needed)
-    company_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    gstin = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    address_line = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    city = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    state = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    pincode = serializers.CharField(write_only=True, required=False, allow_blank=True)
-
-    # Optional intern-specific fields
-    college_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    course = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    resume = serializers.FileField(write_only=True, required=False, allow_null=True) 
 
     class Meta:
         model = User
-        fields = [
-            "email", "username", "full_name", "phone", "password", "role_code",
-            "company_name", "gstin", "address_line", "city", "state", "pincode",
-            "college_name", "course", "resume",
-        ]
-        extra_kwargs = {
-            "username": {"required": False},  # Since create() sets username = email
-        }
+        fields = ["email", "username", "full_name", "phone", "password", "role_code"]
 
     def validate_role_code(self, value):
         code = value.upper()
         if code == "ADMIN":
             raise serializers.ValidationError("Cannot self-register as ADMIN.")
         try:
-            return Role.objects.get(code=code, is_active=True, is_self_registerable=True)
+            return Role.objects.get(code=code, is_active=True)
         except Role.DoesNotExist:
             raise serializers.ValidationError(f"Role '{code}' does not exist or is inactive.")
 
@@ -140,51 +113,11 @@ class RegisterSerializer(serializers.ModelSerializer):
     #     user.save()
     #     user.roles.add(role_obj)
     #     return user
-    # def create(self, validated_data):
-    #     # role_code = validated_data.pop("role_code", "CUSTOMER").upper()
-    #     role_val = validated_data.pop("role_code", "CUSTOMER")
-    #     # role_code = validated_data.pop("role_code", "CUSTOMER").upper()
-    #     role_code = (role_val.code if hasattr(role_val, "code") else str(role_val)).upper()
-    #     company_name = validated_data.pop("company_name", "").strip()
-    #     gstin = validated_data.pop("gstin", "").strip()
-    #     address_line = validated_data.pop("address_line", "").strip()
-    #     city = validated_data.pop("city", "").strip()
-    #     state = validated_data.pop("state", "").strip()
-    #     pincode = validated_data.pop("pincode", "").strip()
-
-    #     role = Role.objects.get(code=role_code, is_active=True, is_self_registerable=True)
-    #     user = User.objects.create_user(
-    #         username=validated_data["email"],
-    #         email=validated_data["email"],
-    #         phone=validated_data.get("phone", ""),
-    #         full_name=validated_data["full_name"],
-    #         password=validated_data["password"],
-    #         is_approved=not role.requires_approval,  # False for DEALER/FACULTY, True for CUSTOMER
-    #     )
-    #     user.roles.add(role)
-
-    #     # Auto-create default UserAddress if address/business details were provided at signup
-    #     if address_line and city and state and pincode:
-    #         UserAddress.objects.create(
-    #             user=user,
-    #             address_type=UserAddress.AddressType.OFFICE if role_code == "DEALER" else UserAddress.AddressType.HOME,
-    #             full_name=user.full_name,
-    #             phone=user.phone,
-    #             company_name=company_name,
-    #             gstin=gstin,
-    #             address_line=address_line,
-    #             city=city,
-    #             state=state,
-    #             pincode=pincode,
-    #             is_default=True,
-    #         )
-    #     return user
-    
     def create(self, validated_data):
-        role = validated_data.pop("role_code")
-        if isinstance(role, str):
-            role = Role.objects.get(code=role.upper(), is_active=True, is_self_registerable=True)
-
+        # role_code = validated_data.pop("role_code", "CUSTOMER").upper()
+        role_val = validated_data.pop("role_code", "CUSTOMER")
+        # role_code = validated_data.pop("role_code", "CUSTOMER").upper()
+        role_code = (role_val.code if hasattr(role_val, "code") else str(role_val)).upper()
         company_name = validated_data.pop("company_name", "").strip()
         gstin = validated_data.pop("gstin", "").strip()
         address_line = validated_data.pop("address_line", "").strip()
@@ -192,24 +125,22 @@ class RegisterSerializer(serializers.ModelSerializer):
         state = validated_data.pop("state", "").strip()
         pincode = validated_data.pop("pincode", "").strip()
 
-        college_name = validated_data.pop("college_name", "").strip()
-        course = validated_data.pop("course", "").strip()
-        resume = validated_data.pop("resume", None)
-
+        role = Role.objects.get(code=role_code, is_active=True, is_self_registerable=True)
         user = User.objects.create_user(
             username=validated_data["email"],
             email=validated_data["email"],
             phone=validated_data.get("phone", ""),
             full_name=validated_data["full_name"],
             password=validated_data["password"],
-            is_approved=not role.requires_approval,
+            is_approved=not role.requires_approval,  # False for DEALER/FACULTY, True for CUSTOMER
         )
         user.roles.add(role)
 
+        # Auto-create default UserAddress if address/business details were provided at signup
         if address_line and city and state and pincode:
             UserAddress.objects.create(
                 user=user,
-                address_type=UserAddress.AddressType.OFFICE if role.code == "DEALER" else UserAddress.AddressType.HOME,
+                address_type=UserAddress.AddressType.OFFICE if role_code == "DEALER" else UserAddress.AddressType.HOME,
                 full_name=user.full_name,
                 phone=user.phone,
                 company_name=company_name,
@@ -220,16 +151,6 @@ class RegisterSerializer(serializers.ModelSerializer):
                 pincode=pincode,
                 is_default=True,
             )
-
-        # Save intern details if you create an InternProfile model
-        if role.code == "INTERN":
-            InternProfile.objects.create(
-                user=user,
-                college_name=college_name,
-                course=course,
-                resume=resume,
-            )
-
         return user
 
 class LoginSerializer(serializers.Serializer):

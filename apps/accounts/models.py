@@ -142,9 +142,4 @@ class UserAddress(models.Model):
     def __str__(self):
         return f"{self.full_name} - {self.city} ({self.user.email})"
     
-class InternProfile(models.Model):
-    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="intern_profile")
-    college_name = models.CharField(max_length=255, blank=True)
-    course = models.CharField(max_length=255, blank=True)
-    resume = models.FileField(upload_to="intern_resumes/", null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+
