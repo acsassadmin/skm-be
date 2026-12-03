@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth import authenticate, get_user_model
 from rest_framework import serializers
@@ -63,9 +64,32 @@ class RoleModulePermissionSerializer(serializers.ModelSerializer):
             "is_download",
         ]
         read_only_fields = ["id", "role_name", "role_code", "module_name", "navigate_route"]
+        
+class StudentProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = StudentProfile
+        fields = [
+            "id",
+            "college_name",
+            "university_name",
+            "degree",
+            "course",
+            "year_of_completion",
+            "roll_number",
+            "date_of_birth",
+            "gender",
+            "resume",
+            "skills",
+            "domain_interest",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
 
 class UserSerializer(serializers.ModelSerializer):
     role_details = RoleSerializer(source="roles", many=True, read_only=True)
+    student_profile = StudentProfileSerializer(read_only=True)
 
     class Meta:
         model = User
@@ -83,41 +107,122 @@ class UserSerializer(serializers.ModelSerializer):
             "is_active",
             "is_superuser",
             "date_joined",
+            "student_profile",
         ]
         read_only_fields = ["id", "date_joined", "is_email_verified", "is_phone_verified"]
+
+
 
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
     role_code = serializers.CharField(write_only=True, required=False, default="CUSTOMER")
+    username = serializers.CharField(required=False, allow_blank=True)
+
+    # Existing Dealer / Address fields
+    company_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    gstin = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    address_line = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    city = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    state = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    pincode = serializers.CharField(write_only=True, required=False, allow_blank=True)
+
+    # Student-specific fields
+    college_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    university_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    degree = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    course = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    year_of_completion = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    date_of_birth = serializers.DateField(write_only=True, required=False, allow_null=True)
+    gender = serializers.ChoiceField(
+        choices=StudentProfile.Gender.choices, write_only=True, required=False, allow_blank=True
+    )
+    resume = serializers.FileField(write_only=True, required=False, allow_null=True)
+    skills = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    domain_interest = serializers.CharField(write_only=True, required=False, allow_blank=True)
 
     class Meta:
         model = User
-        fields = ["email", "username", "full_name", "phone", "password", "role_code"]
+        fields = [
+            "email",
+            "username",
+            "full_name",
+            "phone",
+            "password",
+            "role_code",
+            # Address / Dealer
+            "company_name",
+            "gstin",
+            "address_line",
+            "city",
+            "state",
+            "pincode",
+            # Student
+            "college_name",
+            "university_name",
+            "degree",
+            "course",
+            "year_of_completion",
+            "date_of_birth",
+            "gender",
+            "resume",
+            "skills",
+            "domain_interest",
+        ]
 
     def validate_role_code(self, value):
-        code = value.upper()
+        code = value.upper().strip()
         if code == "ADMIN":
             raise serializers.ValidationError("Cannot self-register as ADMIN.")
         try:
-            return Role.objects.get(code=code, is_active=True)
+            return Role.objects.get(code=code, is_active=True, is_self_registerable=True)
         except Role.DoesNotExist:
-            raise serializers.ValidationError(f"Role '{code}' does not exist or is inactive.")
+            raise serializers.ValidationError(f"Role '{code}' does not exist, is inactive, or cannot self-register.")
 
-    # def create(self, validated_data):
-    #     role_obj = validated_data.pop("role_code")
-    #     password = validated_data.pop("password")
+    def validate_resume(self, file):
+        if not file:
+            return file
+        allowed_extensions = [".pdf", ".doc", ".docx"]
+        if not any(file.name.lower().endswith(ext) for ext in allowed_extensions):
+            raise serializers.ValidationError("Only PDF, DOC, and DOCX files are allowed.")
+        if file.size > 5 * 1024 * 1024:
+            raise serializers.ValidationError("Resume file size must be under 5MB.")
+        return file
 
-    #     user = User(**validated_data)
-    #     user.is_approved = not role_obj.requires_approval
-    #     user.set_password(password)
-    #     user.save()
-    #     user.roles.add(role_obj)
-    #     return user
-    def create(self, validated_data):
-        # role_code = validated_data.pop("role_code", "CUSTOMER").upper()
-        role_val = validated_data.pop("role_code", "CUSTOMER")
-        # role_code = validated_data.pop("role_code", "CUSTOMER").upper()
+    def validate(self, attrs):
+        role_val = attrs.get("role_code")
         role_code = (role_val.code if hasattr(role_val, "code") else str(role_val)).upper()
+
+        if role_code == "STUDENT":
+            required_student_fields = [
+                "phone",
+                "college_name",
+                "degree",
+                "course",
+                "year_of_completion",
+                "address_line",
+                "city",
+                "state",
+                "pincode",
+                "resume",
+            ]
+            errors = {}
+            for field in required_student_fields:
+                if not attrs.get(field):
+                    errors[field] = "This field is required for student registration."
+            if errors:
+                raise serializers.ValidationError(errors)
+
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data):
+        role_val = validated_data.pop("role_code", "CUSTOMER")
+        role = role_val if isinstance(role_val, Role) else Role.objects.get(
+            code=str(role_val).upper(), is_active=True, is_self_registerable=True
+        )
+        role_code = role.code
+
+        # Extract Address / Dealer fields
         company_name = validated_data.pop("company_name", "").strip()
         gstin = validated_data.pop("gstin", "").strip()
         address_line = validated_data.pop("address_line", "").strip()
@@ -125,18 +230,43 @@ class RegisterSerializer(serializers.ModelSerializer):
         state = validated_data.pop("state", "").strip()
         pincode = validated_data.pop("pincode", "").strip()
 
-        role = Role.objects.get(code=role_code, is_active=True, is_self_registerable=True)
+        # Extract Student fields
+        student_data = {
+            "college_name": validated_data.pop("college_name", "").strip(),
+            "university_name": validated_data.pop("university_name", "").strip(),
+            "degree": validated_data.pop("degree", "").strip(),
+            "course": validated_data.pop("course", "").strip(),
+            "year_of_completion": validated_data.pop("year_of_completion", None),
+            "date_of_birth": validated_data.pop("date_of_birth", None),
+            "gender": validated_data.pop("gender", "").strip(),
+            "resume": validated_data.pop("resume", None),
+            "skills": validated_data.pop("skills", "").strip(),
+            "domain_interest": validated_data.pop("domain_interest", "").strip(),
+        }
+
+        # Create User
         user = User.objects.create_user(
             username=validated_data["email"],
             email=validated_data["email"],
             phone=validated_data.get("phone", ""),
             full_name=validated_data["full_name"],
             password=validated_data["password"],
-            is_approved=not role.requires_approval,  # False for DEALER/FACULTY, True for CUSTOMER
+            is_approved=not role.requires_approval,
         )
         user.roles.add(role)
 
-        # Auto-create default UserAddress if address/business details were provided at signup
+        # Create StudentProfile if STUDENT
+        if role_code == "STUDENT":
+            StudentProfile.objects.create(
+                user=user,
+                address=address_line,
+                city=city,
+                state=state,
+                pincode=pincode,
+                **student_data,
+            )
+
+        # Auto-create default UserAddress if address/business details were provided
         if address_line and city and state and pincode:
             UserAddress.objects.create(
                 user=user,
@@ -151,7 +281,9 @@ class RegisterSerializer(serializers.ModelSerializer):
                 pincode=pincode,
                 is_default=True,
             )
+
         return user
+
 
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()

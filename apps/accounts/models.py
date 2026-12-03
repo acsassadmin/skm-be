@@ -142,4 +142,42 @@ class UserAddress(models.Model):
     def __str__(self):
         return f"{self.full_name} - {self.city} ({self.user.email})"
     
+class StudentProfile(models.Model):
+    class Gender(models.TextChoices):
+        MALE = "MALE", "Male"
+        FEMALE = "FEMALE", "Female"
+        OTHER = "OTHER", "Other"
+
+    user = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name="student_profile"
+    )
+
+    # Academic Details
+    college_name = models.CharField(max_length=255)
+    university_name = models.CharField(max_length=255, blank=True)
+    degree = models.CharField(max_length=100)  # e.g., B.Tech, B.Sc, MBA
+    course = models.CharField(max_length=150)  # e.g., Computer Science, Mechanical
+    year_of_completion = models.PositiveIntegerField()  # e.g., 2026
+    roll_number = models.CharField(max_length=50, blank=True)
+
+    # Personal & Location Details
+    date_of_birth = models.DateField(null=True, blank=True)
+    gender = models.CharField(
+        max_length=10, choices=Gender.choices, blank=True
+    )
+    address = models.TextField()
+    city = models.CharField(max_length=100)
+    state = models.CharField(max_length=100)
+    pincode = models.CharField(max_length=15)
+
+    # Career & Portfolio Details
+    resume = models.FileField(upload_to="students/resumes/")
+    skills = models.TextField(blank=True, help_text="Comma-separated skills e.g. Python, Django, React")
+    domain_interest = models.CharField(max_length=150, blank=True) 
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.user.full_name} - {self.college_name} ({self.year_of_completion})"
 

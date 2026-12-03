@@ -3,6 +3,7 @@ from core.cache_hooks import *
 from core.schema import auto_schema
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny,IsAuthenticated
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.exceptions import ValidationError
 from rest_framework import status
 from django.contrib.auth.tokens import default_token_generator
@@ -119,6 +120,7 @@ class VerifyOTPView(APIView):
 class RegisterView(APIView):
     
     permission_classes = [AllowAny]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
     
     @auto_schema(summary="Register User",request=RegisterSerializer,response=RegisterSerializer)
     def post(self, request):
@@ -134,7 +136,7 @@ class RegisterView(APIView):
 
         user = serializer.save()
         return success_response(
-            data=UserSerializer(user).data,
+            data=UserSerializer(user, context={"request": request}).data,
             message="Account created successfully!",
             status_code=status.HTTP_201_CREATED,
         )
