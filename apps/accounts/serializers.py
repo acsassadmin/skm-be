@@ -86,10 +86,34 @@ class StudentProfileSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
+class FacultyProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = FacultyProfile
+        fields = [
+            "id",
+            "college_name",
+            "university_name",
+            "department",
+            "designation",
+            "employee_id",
+            "highest_qualification",
+            "specialization",
+            "years_of_experience",
+            "date_of_birth",
+            "gender",
+            "resume",
+            "id_proof",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+
 
 class UserSerializer(serializers.ModelSerializer):
     role_details = RoleSerializer(source="roles", many=True, read_only=True)
     student_profile = StudentProfileSerializer(read_only=True)
+    faculty_profile = FacultyProfileSerializer(read_only=True)
 
     class Meta:
         model = User
@@ -99,6 +123,7 @@ class UserSerializer(serializers.ModelSerializer):
             "username",
             "full_name",
             "phone",
+            "photo",
             "roles",
             "role_details",
             "is_email_verified",
@@ -118,7 +143,7 @@ class RegisterSerializer(serializers.ModelSerializer):
     role_code = serializers.CharField(write_only=True, required=False, default="CUSTOMER")
     username = serializers.CharField(required=False, allow_blank=True)
 
-    # Existing Dealer / Address fields
+    # Address / Dealer fields
     company_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
     gstin = serializers.CharField(write_only=True, required=False, allow_blank=True)
     address_line = serializers.CharField(write_only=True, required=False, allow_blank=True)
@@ -126,19 +151,32 @@ class RegisterSerializer(serializers.ModelSerializer):
     state = serializers.CharField(write_only=True, required=False, allow_blank=True)
     pincode = serializers.CharField(write_only=True, required=False, allow_blank=True)
 
-    # Student-specific fields
+    # Shared Academic & Personal fields (Used by both STUDENT and FACULTY)
     college_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
     university_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    degree = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    course = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    year_of_completion = serializers.IntegerField(write_only=True, required=False, allow_null=True)
     date_of_birth = serializers.DateField(write_only=True, required=False, allow_null=True)
     gender = serializers.ChoiceField(
         choices=StudentProfile.Gender.choices, write_only=True, required=False, allow_blank=True
     )
     resume = serializers.FileField(write_only=True, required=False, allow_null=True)
+
+    # Student-only fields
+    degree = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    course = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    year_of_completion = serializers.IntegerField(write_only=True, required=False, allow_null=True)
     skills = serializers.CharField(write_only=True, required=False, allow_blank=True)
     domain_interest = serializers.CharField(write_only=True, required=False, allow_blank=True)
+
+    # Faculty-only fields
+    department = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    designation = serializers.ChoiceField(
+        choices=FacultyProfile.Designation.choices, write_only=True, required=False, allow_blank=True
+    )
+    employee_id = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    highest_qualification = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    specialization = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    years_of_experience = serializers.IntegerField(write_only=True, required=False, default=0)
+    id_proof = serializers.FileField(write_only=True, required=False, allow_null=True)
 
     class Meta:
         model = User
@@ -147,6 +185,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             "username",
             "full_name",
             "phone",
+            "photo",
             "password",
             "role_code",
             # Address / Dealer
@@ -156,17 +195,26 @@ class RegisterSerializer(serializers.ModelSerializer):
             "city",
             "state",
             "pincode",
-            # Student
+            # Shared Academic & Personal
             "college_name",
             "university_name",
-            "degree",
-            "course",
-            "year_of_completion",
             "date_of_birth",
             "gender",
             "resume",
+            # Student-only
+            "degree",
+            "course",
+            "year_of_completion",
             "skills",
             "domain_interest",
+            # Faculty-only
+            "department",
+            "designation",
+            "employee_id",
+            "highest_qualification",
+            "specialization",
+            "years_of_experience",
+            "id_proof",
         ]
 
     def validate_role_code(self, value):
@@ -188,6 +236,16 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Resume file size must be under 5MB.")
         return file
 
+    def validate_photo(self, file):
+        if not file:
+            return file
+        allowed_extensions = [".jpg", ".jpeg", ".png", ".webp"]
+        if not any(file.name.lower().endswith(ext) for ext in allowed_extensions):
+            raise serializers.ValidationError("Only JPG, JPEG, PNG, and WEBP images are allowed.")
+        if file.size > 2 * 1024 * 1024:
+            raise serializers.ValidationError("Photo size must be under 2MB.")
+        return file
+
     def validate(self, attrs):
         role_val = attrs.get("role_code")
         role_code = (role_val.code if hasattr(role_val, "code") else str(role_val)).upper()
@@ -205,10 +263,31 @@ class RegisterSerializer(serializers.ModelSerializer):
                 "pincode",
                 "resume",
             ]
-            errors = {}
-            for field in required_student_fields:
-                if not attrs.get(field):
-                    errors[field] = "This field is required for student registration."
+            errors = {
+                field: "This field is required for student registration."
+                for field in required_student_fields
+                if not attrs.get(field)
+            }
+            if errors:
+                raise serializers.ValidationError(errors)
+
+        elif role_code == "FACULTY":
+            required_faculty_fields = [
+                "phone",
+                "college_name",
+                "department",
+                "designation",
+                "highest_qualification",
+                "address_line",
+                "city",
+                "state",
+                "pincode",
+            ]
+            errors = {
+                field: "This field is required for faculty registration."
+                for field in required_faculty_fields
+                if not attrs.get(field)
+            }
             if errors:
                 raise serializers.ValidationError(errors)
 
@@ -222,7 +301,7 @@ class RegisterSerializer(serializers.ModelSerializer):
         )
         role_code = role.code
 
-        # Extract Address / Dealer fields
+        # 1. Extract Address / Dealer fields
         company_name = validated_data.pop("company_name", "").strip()
         gstin = validated_data.pop("gstin", "").strip()
         address_line = validated_data.pop("address_line", "").strip()
@@ -230,51 +309,74 @@ class RegisterSerializer(serializers.ModelSerializer):
         state = validated_data.pop("state", "").strip()
         pincode = validated_data.pop("pincode", "").strip()
 
-        # Extract Student fields
-        student_data = {
+        # 2. Extract Shared Academic & Personal fields
+        common_profile_data = {
             "college_name": validated_data.pop("college_name", "").strip(),
             "university_name": validated_data.pop("university_name", "").strip(),
-            "degree": validated_data.pop("degree", "").strip(),
-            "course": validated_data.pop("course", "").strip(),
-            "year_of_completion": validated_data.pop("year_of_completion", None),
             "date_of_birth": validated_data.pop("date_of_birth", None),
             "gender": validated_data.pop("gender", "").strip(),
             "resume": validated_data.pop("resume", None),
+        }
+
+        # 3. Extract Student-only fields
+        student_only_data = {
+            "degree": validated_data.pop("degree", "").strip(),
+            "course": validated_data.pop("course", "").strip(),
+            "year_of_completion": validated_data.pop("year_of_completion", None),
             "skills": validated_data.pop("skills", "").strip(),
             "domain_interest": validated_data.pop("domain_interest", "").strip(),
         }
 
-        # Create User
+        # 4. Extract Faculty-only fields
+        faculty_only_data = {
+            "department": validated_data.pop("department", "").strip(),
+            "designation": validated_data.pop("designation") or FacultyProfile.Designation.ASSISTANT_PROFESSOR,
+            "employee_id": validated_data.pop("employee_id", "").strip(),
+            "highest_qualification": validated_data.pop("highest_qualification", "").strip(),
+            "specialization": validated_data.pop("specialization", "").strip(),
+            "years_of_experience": validated_data.pop("years_of_experience", 0),
+            "id_proof": validated_data.pop("id_proof", None),
+        }
+
+        # 5. Create User
         user = User.objects.create_user(
             username=validated_data["email"],
             email=validated_data["email"],
             phone=validated_data.get("phone", ""),
             full_name=validated_data["full_name"],
             password=validated_data["password"],
+            photo=validated_data.get("photo", None),
             is_approved=not role.requires_approval,
         )
         user.roles.add(role)
 
-        # Create StudentProfile if STUDENT
+        # 6. Create Role-Specific Profile
         if role_code == "STUDENT":
             StudentProfile.objects.create(
                 user=user,
-                address=address_line,
-                city=city,
-                state=state,
-                pincode=pincode,
-                **student_data,
+                **common_profile_data,
+                **student_only_data,
+            )
+        elif role_code == "FACULTY":
+            FacultyProfile.objects.create(
+                user=user,
+                **common_profile_data,
+                **faculty_only_data,
             )
 
-        # Auto-create default UserAddress if address/business details were provided
+        # 7. Auto-create Default UserAddress
         if address_line and city and state and pincode:
             UserAddress.objects.create(
                 user=user,
-                address_type=UserAddress.AddressType.OFFICE if role_code == "DEALER" else UserAddress.AddressType.HOME,
+                address_type=(
+                    UserAddress.AddressType.OFFICE
+                    if role_code in ["DEALER", "FACULTY"]
+                    else UserAddress.AddressType.HOME
+                ),
                 full_name=user.full_name,
                 phone=user.phone,
-                company_name=company_name,
-                gstin=gstin,
+                company_name=company_name if role_code == "DEALER" else common_profile_data["college_name"],
+                gstin=gstin if role_code == "DEALER" else "",
                 address_line=address_line,
                 city=city,
                 state=state,
@@ -283,6 +385,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             )
 
         return user
+
 
 
 class LoginSerializer(serializers.Serializer):
