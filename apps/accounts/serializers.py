@@ -133,6 +133,7 @@ class UserSerializer(serializers.ModelSerializer):
             "is_superuser",
             "date_joined",
             "student_profile",
+            "faculty_profile",
         ]
         read_only_fields = ["id", "date_joined", "is_email_verified", "is_phone_verified"]
 
