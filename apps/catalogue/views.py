@@ -650,8 +650,8 @@ class InventoryView(APIView):
 
     def get_permissions(self):
         if self.request.method == "GET":
-            return [IsAuthenticated(), HasModulePermission.for_module("Catalogue", "is_view")()]
-        return [IsAuthenticated(), HasModulePermission.for_module("Catalogue", "is_update")()]
+            return [IsAuthenticated()]
+        return [IsAuthenticated()]
     @auto_schema(
         summary="Get inventory logs",
         params={
@@ -722,7 +722,7 @@ class LowStockAlertView(APIView):
     Query params: ?status=OUT_OF_STOCK | LOW_STOCK
     """
 
-    permission_classes = [IsAuthenticated, HasModulePermission.for_module("Catalogue", "is_view")]
+    permission_classes = [IsAuthenticated]
     @auto_schema(
         summary="Get low stock and out-of-stock product alerts",
         params={
