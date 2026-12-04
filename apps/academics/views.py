@@ -1,0 +1,712 @@
+from core.schema import auto_schema
+from django.db.models import Q
+from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.views import APIView
+
+from .models import *
+from .serializers import *
+from utils.responses import success_response, error_response
+from utils.pagination import StandardPagination
+
+def is_admin_user(user) -> bool:
+    return bool(user and user.is_authenticated and (user.is_superuser or user.has_role("ADMIN")))
+
+
+class DepartmentView(APIView):
+    pagination_class = StandardPagination
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    @auto_schema(
+        summary="Get departments",
+        params={"id": int, "search": str, "page": int},
+        response=DepartmentSerializer,
+        many=True,
+    )
+    def get(self, request):
+        department_id = request.query_params.get("id")
+        if department_id:
+            department = Department.objects.filter(id=department_id).first()
+            if not department:
+                return error_response(
+                    message="Department not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=DepartmentSerializer(department, context={"request": request}).data
+            )
+
+        queryset = Department.objects.all()
+        if not is_admin_user(request.user):
+            queryset = queryset.filter(is_active=True)
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                  Q(name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(description__icontains=search)
+            )
+
+        paginator = self.pagination_class()
+        paginated_queryset = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = DepartmentSerializer(
+            paginated_queryset, many=True, context={"request": request}
+        )
+        return paginator.get_paginated_response(
+            serializer.data, message="Departments retrieved successfully."
+        )
+
+    @auto_schema(
+        summary="Create department",
+        request=DepartmentSerializer,
+        response=DepartmentSerializer,
+    )
+    def post(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = DepartmentSerializer(data=request.data, context={"request": request})
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Department validation failed.",
+            )
+
+        department = serializer.save()
+        return success_response(
+            data=DepartmentSerializer(department, context={"request": request}).data,
+            message="Department created successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update department",
+        params={"id": int},
+        request=DepartmentSerializer,
+        response=DepartmentSerializer,
+    )
+    def put(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        department_id = request.query_params.get("id")
+        department = Department.objects.filter(id=department_id).first()
+        if not department:
+            return error_response(
+                message="Department not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = DepartmentSerializer(
+            department, data=request.data, partial=True, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Department update failed.",
+            )
+
+        serializer.save()
+        return success_response(
+            data=serializer.data,
+            message="Department updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete department",
+        params={"id": int},
+    )
+    def delete(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        department_id = request.query_params.get("id")
+        department = Department.objects.filter(id=department_id).first()
+        if not department:
+            return error_response(
+                message="Department not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        department.delete()
+        return success_response(message="Department deleted successfully.")
+
+class ProjectView(APIView):
+    pagination_class = StandardPagination
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    @auto_schema(
+        summary="Get projects",
+        params={
+            "id": int,
+            "slug": str,
+            "department": int,
+            "project_type": str,
+            "domain": str,
+            "difficulty": str,
+            "featured": bool,
+            "max_budget": float,
+            "search": str,
+            "page": int,
+        },
+        response=ProjectSerializer,
+        many=True,
+    )
+    def get(self, request):
+        project_id = request.query_params.get("id")
+        slug = request.query_params.get("slug")
+
+        if project_id or slug:
+            qs = Project.objects.select_related("department").prefetch_related(
+                "components", "images", "videos"
+            )
+            project = (
+                qs.filter(id=project_id).first()
+                if project_id
+                else qs.filter(slug=slug).first()
+            )
+            if not project:
+                return error_response(
+                    message="Project not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=ProjectSerializer(project, context={"request": request}).data
+            )
+
+        queryset = (
+            Project.objects.select_related("department")
+            .prefetch_related("components", "images", "videos")
+            .all()
+        )
+        if not is_admin_user(request.user):
+            queryset = queryset.filter(is_active=True)
+
+        department_id = request.query_params.get("department")
+        if department_id:
+            queryset = queryset.filter(department_id=department_id)
+
+        project_type = request.query_params.get("project_type")
+        if project_type:
+            queryset = queryset.filter(project_type=project_type.upper())
+
+        domain = request.query_params.get("domain")
+        if domain:
+            queryset = queryset.filter(domain__icontains=domain)
+
+        difficulty = request.query_params.get("difficulty")
+        if difficulty:
+            queryset = queryset.filter(difficulty_level=difficulty.upper())
+
+        featured = request.query_params.get("featured")
+        if featured and featured.lower() == "true":
+            queryset = queryset.filter(is_featured=True)
+
+        max_budget = request.query_params.get("max_budget")
+        if max_budget:
+            queryset = queryset.filter(estimated_budget__lte=max_budget)
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                Q(title__icontains=search)
+                | Q(project_code__icontains=search)
+                | Q(domain__icontains=search)
+                | Q(short_description__icontains=search)
+                | Q(abstract__icontains=search)
+            )
+
+        paginator = self.pagination_class()
+        paginated_queryset = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = ProjectSerializer(
+            paginated_queryset, many=True, context={"request": request}
+        )
+        return paginator.get_paginated_response(
+            serializer.data, message="Projects retrieved successfully."
+        )
+
+    @auto_schema(
+        summary="Create project",
+        request=ProjectSerializer,
+        response=ProjectSerializer,
+    )
+    def post(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = ProjectSerializer(data=request.data, context={"request": request})
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Project validation failed.",
+            )
+
+        project = serializer.save()
+        return success_response(
+            data=ProjectSerializer(project, context={"request": request}).data,
+            message="Project created successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update project",
+        params={"id": int},
+        request=ProjectSerializer,
+        response=ProjectSerializer,
+    )
+    def put(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        project_id = request.query_params.get("id")
+        project = Project.objects.filter(id=project_id).first()
+        if not project:
+            return error_response(
+                message="Project not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = ProjectSerializer(
+            project, data=request.data, partial=True, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Project update failed.",
+            )
+
+        serializer.save()
+        return success_response(
+            data=serializer.data,
+            message="Project updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete project",
+        params={"id": int},
+    )
+    def delete(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        project_id = request.query_params.get("id")
+        project = Project.objects.filter(id=project_id).first()
+        if not project:
+            return error_response(
+                message="Project not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        project.delete()
+        return success_response(message="Project deleted successfully.")
+
+
+class ProjectComponentView(APIView):
+    """Manage individual components of a project (GET by ?project=, POST, PUT by ?id=, DELETE by ?id=)."""
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    @auto_schema(
+        summary="Get project components",
+        params={"project": int},
+        response=ProjectComponentSerializer,
+        many=True,
+    )
+    def get(self, request):
+        project_id = request.query_params.get("project")
+        queryset = ProjectComponent.objects.all()
+        if project_id:
+            queryset = queryset.filter(project_id=project_id)
+        serializer = ProjectComponentSerializer(queryset, many=True)
+        return success_response(data=serializer.data, message="Components retrieved successfully.")
+
+    @auto_schema(summary="Add project component", request=ProjectComponentSerializer, response=ProjectComponentSerializer)
+    def post(self, request):
+        if not is_admin_user(request.user):
+            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+
+        serializer = ProjectComponentSerializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Component validation failed.")
+
+        component = serializer.save()
+        return success_response(
+            data=ProjectComponentSerializer(component).data,
+            message="Component added successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(summary="Update project component", params={"id": int}, request=ProjectComponentSerializer, response=ProjectComponentSerializer)
+    def put(self, request):
+        if not is_admin_user(request.user):
+            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+
+        comp = ProjectComponent.objects.filter(id=request.query_params.get("id")).first()
+        if not comp:
+            return error_response(message="Component not found.", status_code=status.HTTP_404_NOT_FOUND)
+
+        serializer = ProjectComponentSerializer(comp, data=request.data, partial=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Component update failed.")
+
+        serializer.save()
+        return success_response(data=serializer.data, message="Component updated successfully.")
+    
+    @auto_schema(summary="Delete project component", params={"id": int})
+    def delete(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        component_id = request.query_params.get("id")
+        if not component_id:
+            return error_response(
+                message="Component ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        comp = ProjectComponent.objects.filter(id=component_id).first()
+        if not comp:
+            return error_response(
+                message="Component not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        comp.delete()  # Automatically triggers project.recalculate_budget()
+        return success_response(message="Component deleted successfully.")
+
+class ProjectImageView(APIView):
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    @auto_schema(
+        summary="Get project images",
+        params={"id": int, "project": int},
+        response=ProjectImageSerializer,
+        many=True,
+    )
+    def get(self, request):
+        image_id = request.query_params.get("id")
+        if image_id:
+            image_obj = ProjectImage.objects.filter(id=image_id).first()
+            if not image_obj:
+                return error_response(
+                    message="Project image not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=ProjectImageSerializer(image_obj, context={"request": request}).data
+            )
+
+        project_id = request.query_params.get("project")
+        queryset = (
+            ProjectImage.objects.filter(project_id=project_id)
+            if project_id
+            else ProjectImage.objects.all()
+        )
+        serializer = ProjectImageSerializer(
+            queryset, many=True, context={"request": request}
+        )
+        return success_response(
+            data=serializer.data,
+            message="Project images retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Upload project image",
+        request=ProjectImageSerializer,
+        response=ProjectImageSerializer,
+    )
+    def post(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = ProjectImageSerializer(
+            data=request.data, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Project image validation failed.",
+            )
+
+        image_obj = serializer.save()
+        return success_response(
+            data=ProjectImageSerializer(image_obj, context={"request": request}).data,
+            message="Project image uploaded successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update project image",
+        params={"id": int},
+        request=ProjectImageSerializer,
+        response=ProjectImageSerializer,
+    )
+    def put(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        image_id = request.query_params.get("id")
+        if not image_id:
+            return error_response(
+                message="Image ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        image_obj = ProjectImage.objects.filter(id=image_id).first()
+        if not image_obj:
+            return error_response(
+                message="Project image not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = ProjectImageSerializer(
+            image_obj, data=request.data, partial=True, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Project image update failed.",
+            )
+
+        serializer.save()
+        return success_response(
+            data=serializer.data,
+            message="Project image updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete project image",
+        params={"id": int},
+    )
+    def delete(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        image_id = request.query_params.get("id")
+        if not image_id:
+            return error_response(
+                message="Image ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        image_obj = ProjectImage.objects.filter(id=image_id).first()
+        if not image_obj:
+            return error_response(
+                message="Project image not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        image_obj.delete()
+        return success_response(message="Project image deleted successfully.")
+
+
+class ProjectVideoView(APIView):
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    @auto_schema(
+        summary="Get project videos",
+        params={"id": int, "project": int},
+        response=ProjectVideoSerializer,
+        many=True,
+    )
+    def get(self, request):
+        video_id = request.query_params.get("id")
+        if video_id:
+            video_obj = ProjectVideo.objects.filter(id=video_id).first()
+            if not video_obj:
+                return error_response(
+                    message="Project video not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=ProjectVideoSerializer(video_obj, context={"request": request}).data
+            )
+
+        project_id = request.query_params.get("project")
+        queryset = (
+            ProjectVideo.objects.filter(project_id=project_id)
+            if project_id
+            else ProjectVideo.objects.all()
+        )
+        serializer = ProjectVideoSerializer(
+            queryset, many=True, context={"request": request}
+        )
+        return success_response(
+            data=serializer.data,
+            message="Project videos retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Add project video",
+        request=ProjectVideoSerializer,
+        response=ProjectVideoSerializer,
+    )
+    def post(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = ProjectVideoSerializer(
+            data=request.data, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Project video validation failed.",
+            )
+
+        video_obj = serializer.save()
+        return success_response(
+            data=ProjectVideoSerializer(video_obj, context={"request": request}).data,
+            message="Project video added successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update project video",
+        params={"id": int},
+        request=ProjectVideoSerializer,
+        response=ProjectVideoSerializer,
+    )
+    def put(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        video_id = request.query_params.get("id")
+        if not video_id:
+            return error_response(
+                message="Video ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        video_obj = ProjectVideo.objects.filter(id=video_id).first()
+        if not video_obj:
+            return error_response(
+                message="Project video not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = ProjectVideoSerializer(
+            video_obj, data=request.data, partial=True, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Project video update failed.",
+            )
+
+        serializer.save()
+        return success_response(
+            data=serializer.data,
+            message="Project video updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete project video",
+        params={"id": int},
+    )
+    def delete(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        video_id = request.query_params.get("id")
+        if not video_id:
+            return error_response(
+                message="Video ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        video_obj = ProjectVideo.objects.filter(id=video_id).first()
+        if not video_obj:
+            return error_response(
+                message="Project video not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        video_obj.delete()
+        return success_response(message="Project video deleted successfully.")
