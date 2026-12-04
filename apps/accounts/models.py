@@ -1,9 +1,8 @@
 from django.contrib.auth.models import AbstractUser
 from django.db import models
-import secrets
-from datetime import timedelta
 from django.utils import timezone
 from django.utils.text import slugify
+
 class Role(models.Model):
     """
     Dynamic Role table.
@@ -40,7 +39,7 @@ class RoleModulePermission(models.Model):
     
     role = models.ForeignKey(Role, on_delete=models.CASCADE, related_name="module_permissions")
     module = models.ForeignKey(Module, on_delete=models.CASCADE, related_name="role_permissions")
-
+    
     is_view = models.BooleanField(default=True)
     is_upload = models.BooleanField(default=False)    
     is_update = models.BooleanField(default=False)    
@@ -52,10 +51,12 @@ class RoleModulePermission(models.Model):
 
     def __str__(self):
         return f"{self.role.code} -> {self.module.name}"
+    
 class User(AbstractUser):
     email = models.EmailField(unique=True)
     phone = models.CharField(max_length=15, blank=True, db_index=True)
     full_name = models.CharField(max_length=150)
+    photo = models.ImageField(upload_to="users/photos/", null=True, blank=True) 
 
     # Dynamic Role Link (supports multiple roles per user)
     roles = models.ManyToManyField(Role, related_name="users", blank=True)
@@ -96,8 +97,6 @@ class OTPVerification(models.Model):
     is_used = models.BooleanField(default=False)
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
-
-    
 
     def is_valid(self) -> bool:
         return not self.is_used and timezone.now() <= self.expires_at
@@ -143,3 +142,85 @@ class UserAddress(models.Model):
 
     def __str__(self):
         return f"{self.full_name} - {self.city} ({self.user.email})"
+    
+class StudentProfile(models.Model):
+    class Gender(models.TextChoices):
+        MALE = "MALE", "Male"
+        FEMALE = "FEMALE", "Female"
+        OTHER = "OTHER", "Other"
+
+    user = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name="student_profile"
+    )
+
+    # Academic Details
+    college_name = models.CharField(max_length=255)
+    university_name = models.CharField(max_length=255, blank=True)
+    degree = models.CharField(max_length=100)  # e.g., B.Tech, B.Sc, MBA
+    course = models.CharField(max_length=150)  # e.g., Computer Science, Mechanical
+    year_of_completion = models.PositiveIntegerField()  # e.g., 2026
+    roll_number = models.CharField(max_length=50, blank=True)
+
+    # Personal & Location Details
+    date_of_birth = models.DateField(null=True, blank=True)
+    gender = models.CharField(
+        max_length=10, choices=Gender.choices, blank=True
+    )
+    address = models.TextField()
+    city = models.CharField(max_length=100)
+    state = models.CharField(max_length=100)
+    pincode = models.CharField(max_length=15)
+
+    # Career & Portfolio Details
+    resume = models.FileField(upload_to="students/resumes/")
+    skills = models.TextField(blank=True, help_text="Comma-separated skills e.g. Python, Django, React")
+    domain_interest = models.CharField(max_length=150, blank=True) 
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.user.full_name} - {self.college_name} ({self.year_of_completion})"
+
+class FacultyProfile(models.Model):
+    class Gender(models.TextChoices):
+        MALE = "MALE", "Male"
+        FEMALE = "FEMALE", "Female"
+        OTHER = "OTHER", "Other"
+
+    class Designation(models.TextChoices):
+        PROFESSOR = "PROFESSOR", "Professor"
+        ASSOCIATE_PROFESSOR = "ASSOCIATE_PROFESSOR", "Associate Professor"
+        ASSISTANT_PROFESSOR = "ASSISTANT_PROFESSOR", "Assistant Professor"
+        LECTURER = "LECTURER", "Lecturer"
+        HOD = "HOD", "Head of Department (HOD)"
+        VISITING_FACULTY = "VISITING_FACULTY", "Visiting Faculty"
+        OTHER = "OTHER", "Other"
+
+    user = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name="faculty_profile"
+    )
+
+    # Academic & Institutional Details
+    college_name = models.CharField(max_length=255)
+    university_name = models.CharField(max_length=255, blank=True)
+    department = models.CharField(max_length=150)
+    designation = models.CharField(
+        max_length=30, choices=Designation.choices, default=Designation.ASSISTANT_PROFESSOR
+    )
+    employee_id = models.CharField(max_length=50, blank=True)
+    highest_qualification = models.CharField(max_length=100)
+    specialization = models.CharField(max_length=200, blank=True)
+    years_of_experience = models.PositiveIntegerField(default=0)
+
+    # Personal & Verification Details
+    date_of_birth = models.DateField(null=True, blank=True)
+    gender = models.CharField(max_length=10, choices=Gender.choices, blank=True)
+    resume = models.FileField(upload_to="faculty/resumes/", null=True, blank=True)
+    id_proof = models.FileField(upload_to="faculty/id_proofs/", null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.user.full_name} ({self.get_designation_display()}) - {self.college_name}"

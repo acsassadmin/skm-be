@@ -49,7 +49,7 @@ def validate_report_params(
     }
 
     if require_format:
-        export_format = request.query_params.get("format", "xlsx").lower().strip()
+        export_format = request.query_params.get("file_format", "xlsx").lower().strip()
         if export_format not in formats:
             allowed_fmt_str = ", ".join(f"'{f}'" for f in sorted(formats))
             return None, f"Invalid format. Supported values are {allowed_fmt_str}."

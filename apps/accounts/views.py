@@ -1,27 +1,33 @@
-from .models import *
-from .serializers import *
-from accounts.services.otp_service import send_otp_notification
-from rest_framework.views import APIView
-from rest_framework.permissions import AllowAny,IsAuthenticated
-from utils.responses import success_response,error_response
-from rest_framework.exceptions import ValidationError
-from django.db.models import ProtectedError
-from rest_framework import status
-from utils.otp import generate_otp_code, get_otp_expiry
-from django.utils import timezone
 from core.cache_constants import *
 from core.cache_hooks import *
 from core.schema import auto_schema
+from rest_framework.views import APIView
+from rest_framework.permissions import AllowAny,IsAuthenticated
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from rest_framework.exceptions import ValidationError
+from rest_framework import status
+from django.contrib.auth.tokens import default_token_generator
+from django.db.models import ProtectedError
+from django.utils import timezone
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
+
+from .models import *
+from .serializers import *
+from accounts.services.otp_service import send_otp_notification
+from utils.otp import generate_otp_code, get_otp_expiry
+from utils.responses import success_response,error_response
 from utils.email_service import (
     send_account_activation_email,
     send_account_approval_email,
     send_password_reset_email
 )
-from django.contrib.auth.tokens import default_token_generator
-from django.utils.encoding import force_str
-from django.utils.http import urlsafe_base64_decode
+
+
 class SendOTPView(APIView):
+    
     permission_classes = [AllowAny]
+    
     @auto_schema(summary="Send OTP",request=SendOTPSerializer,response=SendOTPSerializer)
     def post(self, request):
         serializer = SendOTPSerializer(data=request.data)
@@ -48,7 +54,6 @@ class SendOTPView(APIView):
         )
 
         send_otp_notification(target=target, otp_code=otp_code, channel=channel)
-
         return success_response(
             data={"target": target, "channel": channel},
             message=f"OTP sent successfully via {channel.lower()}.",
@@ -57,7 +62,9 @@ class SendOTPView(APIView):
 
 
 class VerifyOTPView(APIView):
+    
     permission_classes = [AllowAny]
+    
     @auto_schema(summary="verify OTP",request=VerifyOTPSerializer,response=VerifyOTPSerializer)
     def post(self, request):
         serializer = VerifyOTPSerializer(data=request.data)
@@ -108,11 +115,13 @@ class VerifyOTPView(APIView):
                     message="OTP verified successfully.",
                     status_code=status.HTTP_200_OK,
                 )
-
         return success_response(message="OTP verified successfully.", status_code=status.HTTP_200_OK)
 
 class RegisterView(APIView):
+    
     permission_classes = [AllowAny]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    
     @auto_schema(summary="Register User",request=RegisterSerializer,response=RegisterSerializer)
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
@@ -127,14 +136,16 @@ class RegisterView(APIView):
 
         user = serializer.save()
         return success_response(
-            data=UserSerializer(user).data,
+            data=UserSerializer(user, context={"request": request}).data,
             message="Account created successfully!",
             status_code=status.HTTP_201_CREATED,
         )
 
 
 class LoginView(APIView):
+    
     permission_classes = [AllowAny]
+    
     @auto_schema(summary="Login User",request=LoginSerializer,response=LoginSerializer)
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
@@ -156,6 +167,7 @@ class LoginView(APIView):
 
 
 class ProfileView(APIView):
+    
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -168,6 +180,7 @@ class ProfileView(APIView):
 
 
 class RoleView(APIView):
+    
     permission_classes = [IsAuthenticated]
 
     @auto_schema(
@@ -307,6 +320,7 @@ class UserPermissionsAPIView(APIView):
     Returns the logged-in user's allowed screens (modules) and CRUD/download flags.
     """
     permission_classes = [IsAuthenticated]
+    
     @auto_schema(summary="Get logged-in user's module permissions")
     @CacheHook.cache_api_response(
         namespace=CacheKeys.PERMISSIONS,
@@ -377,6 +391,8 @@ class UserPermissionsAPIView(APIView):
             data={"roles": role_codes, "modules": visible_modules},
             message="Permissions fetched successfully.",
         )
+        
+        
 class ModuleAPIView(APIView):
     """
     GET    /api/auth/modules/         -> List all active modules
@@ -460,6 +476,8 @@ class ModuleAPIView(APIView):
         if not deleted:
             return error_response(errors={"detail": "Module not found."}, status_code=404)
         return success_response(message="Module deleted successfully.")
+    
+    
 class RoleModulePermissionAPIView(APIView):
     """
     Admin API to manage Role -> Module permissions.
@@ -470,6 +488,7 @@ class RoleModulePermissionAPIView(APIView):
     DELETE /api/auth/role-permissions/?id=1      -> Delete mapping
     """
     permission_classes = [IsAuthenticated]  # Restrict to ADMIN via HasModulePermission below
+    
     @auto_schema(
         summary="Get role-module permissions (all, by role_id, or single by id)",
         params={"id": int, "role_id": int},
@@ -493,6 +512,7 @@ class RoleModulePermissionAPIView(APIView):
             qs = qs.filter(role_id=role_id)
 
         return success_response(data=RoleModulePermissionSerializer(qs, many=True).data)
+    
     @auto_schema(
         summary="Create role-module permission mapping",
         request=RoleModulePermissionSerializer,
@@ -544,6 +564,7 @@ class RoleModulePermissionAPIView(APIView):
             message="Role permissions saved successfully.",
             status_code=status.HTTP_200_OK if instance else status.HTTP_201_CREATED,
         )
+        
     @auto_schema(
         summary="Update role-module permission flags",
         params={"id*": int},
@@ -594,12 +615,12 @@ class UserView(APIView):
     )
     def get(self, request):
         user_id = request.query_params.get("id")
-        base_qs = User.objects.prefetch_related("roles", "addresses").order_by("-date_joined")
+        base_qs = User.objects.select_related("intern_profile").prefetch_related("roles", "addresses").order_by("-date_joined")
 
         if user_id:
             try:
                 obj = base_qs.get(id=user_id)
-                serializer = UserSerializer(obj)
+                serializer = UserSerializer(obj, context={"request": request})
                 return success_response(
                     data=serializer.data,
                     message="User retrieved successfully.",
@@ -620,7 +641,7 @@ class UserView(APIView):
         if is_approved is not None and is_approved != "":
             queryset = queryset.filter(is_approved=is_approved.lower() == "true")
 
-        serializer = UserSerializer(queryset.distinct(), many=True)
+        serializer = UserSerializer(queryset.distinct(), many=True, context={"request": request})
         return success_response(
             data=serializer.data,
             message="Users retrieved successfully.",
@@ -746,6 +767,7 @@ class UserAddressView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
+    
     @auto_schema(
         summary="Get user's saved addresses or a single address by ID",
         params={"id": int},
@@ -790,6 +812,7 @@ class UserAddressView(APIView):
             message="Address saved successfully.",
             status_code=status.HTTP_201_CREATED,
         )
+        
     @auto_schema(
         summary="Update an existing address",
         params={"id*": int},
@@ -818,6 +841,7 @@ class UserAddressView(APIView):
 
         serializer.save()
         return success_response(data=serializer.data, message="Address updated successfully.")
+    
     @auto_schema(
         summary="Delete a saved address",
         params={"id*": int},
@@ -854,6 +878,7 @@ class ForgotPasswordAPIView(APIView):
     Endpoint: POST /api/auth/forgot-password/
     Generates a secure cryptographic reset link and sends it to the user's email.
     """
+    
     permission_classes = [AllowAny]
 
     @auto_schema(
@@ -881,6 +906,7 @@ class ResetPasswordAPIView(APIView):
     Endpoint: POST /api/auth/reset-password/
     Validates uid + token and updates the user's password.
     """
+    
     permission_classes = [AllowAny]
 
     @auto_schema(
