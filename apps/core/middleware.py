@@ -26,6 +26,8 @@ class JWTMiddleware(MiddlewareMixin):
             '/api/auth/token/refresh/',
             '/api/auth/login/',
             '/api/auth/register/',
+            '/api/auth/reset-password/',
+            '/api/auth/forgot-password/',
             '/api/docs/',
             '/api/schema/',
             '/api/redoc/',
