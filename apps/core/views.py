@@ -3,11 +3,12 @@ from rest_framework.views import APIView
 from utils.responses import success_response,error_response
 from rest_framework import status
 from .models import Contact, Enquiry
-from rest_framework.permissions import AllowAny, IsAdminUser
 from .serializers import ContactSerializer, EnquirySerializer
 # from utils import success_response, error_response
 from utils.responses import success_response, error_response
 from utils.filters import apply_search_and_filters
+
+
 class HealthApiView(APIView):
     def get(self,request):
         return success_response(message="Everything works!!!",status_code=status.HTTP_200_OK)

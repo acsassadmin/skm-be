@@ -41,7 +41,8 @@ INSTALLED_APPS = [
     "catalogue",
     "orders",
     "payments",
-    "shipments"
+    "shipments",
+    "academics"
 ]
 
 MIDDLEWARE = [

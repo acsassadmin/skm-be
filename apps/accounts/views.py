@@ -618,7 +618,7 @@ class UserView(APIView):
     )
     def get(self, request):
         user_id = request.query_params.get("id")
-        base_qs = User.objects.select_related("intern_profile").prefetch_related("roles", "addresses").order_by("-date_joined")
+        base_qs = User.objects.select_related("student_profile", "faculty_profile",).prefetch_related("roles", "addresses").order_by("-date_joined")
 
         if user_id:
             try:

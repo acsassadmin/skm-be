@@ -1,8 +1,7 @@
 from decimal import Decimal, ROUND_HALF_UP
 from rest_framework import serializers
-from catalogue.models import Product
 from django.db import transaction
-from .models import Cart, CartItem, Coupon, Order, OrderItem, Refund,ReturnItem,ReturnRequest
+from .models import *
 from .services.cart_service import is_user_dealer, calculate_coupon_discount
 from rest_framework import serializers
 

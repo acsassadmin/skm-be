@@ -1,11 +1,5 @@
 from django.urls import path
-from .views import (
-    CategoryView, ProductImageView, 
-    ProductVideoView, ProductView,
-    ProductExcelExportView,ProductExcelImportView, 
-    WarrantyView, WarrantyClaimView,
-    InventoryView,LowStockAlertView,
-    ProductReviewView, MyReviewsView,)
+from .views import *
 
 urlpatterns = [
     path("categories/", CategoryView.as_view(), name="catalogue-categories"),
