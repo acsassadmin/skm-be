@@ -3,7 +3,7 @@ from django.db.models import Q
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.views import APIView
 
 from .models import *
@@ -340,14 +340,42 @@ class ProjectView(APIView):
         return success_response(message="Project deleted successfully.")
 
 
-class ProjectComponentView(APIView):
-    """Manage individual components of a project (GET by ?project=, POST, PUT by ?id=, DELETE by ?id=)."""
-    parser_classes = [JSONParser, FormParser, MultiPartParser]
+class IsAdminOrReadOnly(BasePermission):
+    def has_permission(self, request, view):
+        if request.method == "GET":
+            return True
+        return bool(
+            request.user
+            and request.user.is_authenticated
+            and is_admin_user(request.user)
+        )
 
-    def get_permissions(self):
-        if self.request.method == "GET":
-            return [AllowAny()]
-        return [IsAuthenticated()]
+
+class ProjectComponentView(APIView):
+    """Manage individual components of a project (GET by ?project=, POST, PATCH by ?id=, DELETE by ?id=)."""
+
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+    permission_classes = [IsAdminOrReadOnly]
+
+    def _get_component(self, component_id):
+        if not component_id:
+            return None, error_response(
+                message="Component ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            comp = ProjectComponent.objects.filter(id=component_id).first()
+        except (ValueError, TypeError):
+            return None, error_response(
+                message="Invalid Component ID format.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        if not comp:
+            return None, error_response(
+                message="Component not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        return comp, None
 
     @auto_schema(
         summary="Get project components",
@@ -358,71 +386,76 @@ class ProjectComponentView(APIView):
     def get(self, request):
         project_id = request.query_params.get("project")
         queryset = ProjectComponent.objects.all()
+
         if project_id:
-            queryset = queryset.filter(project_id=project_id)
+            try:
+                queryset = queryset.filter(project_id=project_id)
+            except (ValueError, TypeError):
+                return error_response(
+                    message="Invalid project ID format.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+
         serializer = ProjectComponentSerializer(queryset, many=True)
-        return success_response(data=serializer.data, message="Components retrieved successfully.")
+        return success_response(
+            data=serializer.data, message="Components retrieved successfully."
+        )
 
-    @auto_schema(summary="Add project component", request=ProjectComponentSerializer, response=ProjectComponentSerializer)
+    @auto_schema(
+        summary="Add one or multiple project components",
+        request=ProjectComponentSerializer(many=True),
+        response=ProjectComponentSerializer(many=True),
+    )
     def post(self, request):
-        if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
-
-        serializer = ProjectComponentSerializer(data=request.data)
+        is_many = isinstance(request.data, list)
+        serializer = ProjectComponentSerializer(data=request.data, many=is_many)
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
-            return error_response(errors=e.detail, message="Component validation failed.")
+            return error_response(
+                errors=e.detail, message="Component validation failed."
+            )
 
-        component = serializer.save()
+        components = serializer.save()
         return success_response(
-            data=ProjectComponentSerializer(component).data,
-            message="Component added successfully.",
+            data=ProjectComponentSerializer(components, many=is_many).data,
+            message="Components added successfully.",
             status_code=status.HTTP_201_CREATED,
         )
 
-    @auto_schema(summary="Update project component", params={"id": int}, request=ProjectComponentSerializer, response=ProjectComponentSerializer)
+    @auto_schema(
+        summary="Update project component",
+        params={"id": int},
+        request=ProjectComponentSerializer,
+        response=ProjectComponentSerializer,
+    )
     def put(self, request):
-        if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
-
-        comp = ProjectComponent.objects.filter(id=request.query_params.get("id")).first()
-        if not comp:
-            return error_response(message="Component not found.", status_code=status.HTTP_404_NOT_FOUND)
+        comp, err = self._get_component(request.query_params.get("id"))
+        if err:
+            return err
 
         serializer = ProjectComponentSerializer(comp, data=request.data, partial=True)
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
-            return error_response(errors=e.detail, message="Component update failed.")
+            return error_response(
+                errors=e.detail, message="Component update failed."
+            )
 
         serializer.save()
-        return success_response(data=serializer.data, message="Component updated successfully.")
-    
+        return success_response(
+            data=serializer.data, message="Component updated successfully."
+        )
+
     @auto_schema(summary="Delete project component", params={"id": int})
     def delete(self, request):
-        if not is_admin_user(request.user):
-            return error_response(
-                message="Admin privileges required.",
-                status_code=status.HTTP_403_FORBIDDEN,
-            )
-
-        component_id = request.query_params.get("id")
-        if not component_id:
-            return error_response(
-                message="Component ID is required.",
-                status_code=status.HTTP_400_BAD_REQUEST,
-            )
-
-        comp = ProjectComponent.objects.filter(id=component_id).first()
-        if not comp:
-            return error_response(
-                message="Component not found.",
-                status_code=status.HTTP_404_NOT_FOUND,
-            )
+        comp, err = self._get_component(request.query_params.get("id"))
+        if err:
+            return err
 
         comp.delete()  # Automatically triggers project.recalculate_budget()
         return success_response(message="Component deleted successfully.")
+
 
 class ProjectImageView(APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
