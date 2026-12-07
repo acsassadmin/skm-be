@@ -1,5 +1,5 @@
 from django.urls import path
-from .views import *
+from .project_view import *
 
 urlpatterns = [
     path("departments/", DepartmentView.as_view(), name="departments"),
