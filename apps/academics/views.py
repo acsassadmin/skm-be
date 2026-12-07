@@ -743,3 +743,176 @@ class ProjectVideoView(APIView):
 
         video_obj.delete()
         return success_response(message="Project video deleted successfully.")
+
+
+class MentorView(APIView):
+    """Manage mentors (GET all or by ?id= / ?project= / ?internship= / ?search=, POST, PUT by ?id=, DELETE by ?id=)."""
+
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    @auto_schema(
+        summary="Get mentors",
+        params={
+            "id": int,
+            "project": int,
+            "internship": int,
+            "is_featured": bool,
+            "search": str,
+        },
+        response=MentorSerializer,
+        many=True,
+    )
+    def get(self, request):
+        mentor_id = request.query_params.get("id")
+        if mentor_id:
+            mentor = (
+                Mentor.objects.prefetch_related("projects")
+                .filter(id=mentor_id)
+                .first()
+            )
+            if not mentor:
+                return error_response(
+                    message="Mentor not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            serializer = MentorSerializer(mentor)
+            return success_response(
+                data=serializer.data,
+                message="Mentor retrieved successfully.",
+            )
+
+        queryset = Mentor.objects.prefetch_related("projects").all()
+
+        if not (request.user.is_authenticated and is_admin_user(request.user)):
+            queryset = queryset.filter(is_active=True)
+
+        project_id = request.query_params.get("project")
+        if project_id:
+            queryset = queryset.filter(projects__id=project_id)
+
+        internship_id = request.query_params.get("internship")
+        if internship_id:
+            queryset = queryset.filter(internships__id=internship_id)
+
+        is_featured = request.query_params.get("is_featured")
+        if is_featured is not None:
+            queryset = queryset.filter(
+                is_featured=is_featured.lower() in ("true", "1", "yes")
+            )
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search)
+                | Q(specialization__icontains=search)
+                | Q(designation__icontains=search)
+            )
+
+        serializer = MentorSerializer(queryset.distinct(), many=True)
+        return success_response(
+            data=serializer.data,
+            message="Mentors retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Create a new mentor",
+        request=MentorSerializer,
+        response=MentorSerializer,
+    )
+    def post(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = MentorSerializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Mentor validation failed.",
+            )
+
+        serializer.save()
+        return success_response(
+            data=serializer.data,
+            message="Mentor created successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update mentor",
+        params={"id": int},
+        request=MentorSerializer,
+        response=MentorSerializer,
+    )
+    def put(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        mentor_id = request.query_params.get("id")
+        if not mentor_id:
+            return error_response(
+                message="Mentor ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        mentor = Mentor.objects.filter(id=mentor_id).first()
+        if not mentor:
+            return error_response(
+                message="Mentor not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = MentorSerializer(mentor, data=request.data, partial=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Mentor update failed.",
+            )
+
+        serializer.save()
+        return success_response(
+            data=serializer.data,
+            message="Mentor updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete mentor",
+        params={"id": int},
+    )
+    def delete(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        mentor_id = request.query_params.get("id")
+        if not mentor_id:
+            return error_response(
+                message="Mentor ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        mentor = Mentor.objects.filter(id=mentor_id).first()
+        if not mentor:
+            return error_response(
+                message="Mentor not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        mentor.delete()
+        return success_response(message="Mentor deleted successfully.")

@@ -7,4 +7,5 @@ urlpatterns = [
     path("project-components/", ProjectComponentView.as_view(), name="project-components"),
     path("project-images/", ProjectImageView.as_view(), name="project-images"),
     path("project-videos/", ProjectVideoView.as_view(), name="project-videos"),
+    path("mentors/", MentorView.as_view(), name="mentor-list"),
 ]

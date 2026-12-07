@@ -198,3 +198,112 @@ class ProjectSerializer(serializers.ModelSerializer):
             instance.recalculate_budget()
 
         return instance
+    
+    
+class MentorBriefSerializer(serializers.ModelSerializer):
+    """Lightweight nested serializer to embed inside ProjectSerializer or InternshipSerializer."""
+
+    class Meta:
+        model = Mentor
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "designation",
+            "qualification",
+            "specialization",
+            "experience_years",
+            "profile_image",
+            "linkedin_url",
+            "average_rating",
+        ]
+
+class MentorSerializer(serializers.ModelSerializer):
+    # Writeable ID lists to assign projects/internships directly from Mentor API
+    project_ids = serializers.PrimaryKeyRelatedField(
+        source="projects",
+        queryset=Project.objects.all(),
+        many=True,
+        required=False,
+    )
+    # Uncomment once Internship model is imported:
+    # internship_ids = serializers.PrimaryKeyRelatedField(
+    #     source="internships",
+    #     queryset=Internship.objects.all(),
+    #     many=True,
+    #     required=False,
+    # )
+
+    assigned_projects = serializers.SerializerMethodField(read_only=True)
+    # assigned_internships = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = Mentor
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "designation",
+            "qualification",
+            "specialization",
+            "experience_years",
+            "bio",
+            "profile_image",
+            "email",
+            "phone",
+            "linkedin_url",
+            "projects_guided_count",
+            "average_rating",
+            "display_order",
+            "is_featured",
+            "is_active",
+            "project_ids",
+            # "internship_ids",
+            "assigned_projects",
+            # "assigned_internships",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "slug", "created_at", "updated_at"]
+        
+        
+    def create(self, validated_data):
+        projects = validated_data.pop("projects", None)
+        # internships = validated_data.pop("internships", None)
+
+        mentor = Mentor.objects.create(**validated_data)
+
+        if projects is not None:
+            mentor.projects.set(projects)
+        # if internships is not None:
+        #     mentor.internships.set(internships)
+
+        return mentor
+
+    def update(self, instance, validated_data):
+        projects = validated_data.pop("projects", None)
+        # internships = validated_data.pop("internships", None)
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+
+        if projects is not None:
+            instance.projects.set(projects)
+        # if internships is not None:
+        #     instance.internships.set(internships)
+
+        return instance
+
+
+    def get_assigned_projects(self, obj):
+        return [
+            {"id": p.id, "title": p.title, "project_code": p.project_code}
+            for p in obj.projects.all()
+        ]
+
+    # def get_assigned_internships(self, obj):
+    #     return [
+    #         {"id": i.id, "title": i.title}
+    #         for i in obj.internships.all()
+    #     ]

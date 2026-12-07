@@ -29,7 +29,58 @@ class Department(models.Model):
     def __str__(self):
         return f"{self.name} ({self.code})"
 
+class Mentor(models.Model):
+    """Independent Faculty or Industry Mentor assignable to any Project or Internship."""
 
+    name = models.CharField(max_length=150)
+    slug = models.SlugField(max_length=160, unique=True, blank=True)
+    designation = models.CharField(
+        max_length=120, blank=True
+    )  # e.g., Senior Embedded Engineer, AI Research Lead
+    qualification = models.CharField(
+        max_length=150, blank=True
+    )  # e.g., M.Tech, Ph.D. in AI/ML
+    specialization = models.CharField(
+        max_length=200, blank=True
+    )  # e.g., IoT, Embedded Systems, Full-Stack, Deep Learning
+    experience_years = models.PositiveIntegerField(default=0)
+    bio = models.TextField(blank=True)
+    profile_image = models.ImageField(
+        upload_to="academics/mentors/", null=True, blank=True
+    )
+    email = models.EmailField(unique=True, null=True, blank=True)
+    phone = models.CharField(max_length=20, blank=True)
+    linkedin_url = models.URLField(blank=True)
+
+    # Stats & Flags
+    projects_guided_count = models.PositiveIntegerField(default=0)
+    average_rating = models.DecimalField(
+        max_digits=3, decimal_places=2, default=Decimal("0.00")
+    )
+    display_order = models.PositiveIntegerField(default=0)
+    is_featured = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["display_order", "-is_featured", "name"]
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            base_slug = slugify(self.name)
+            slug = base_slug
+            counter = 1
+            while Mentor.objects.filter(slug=slug).exclude(pk=self.pk).exists():
+                slug = f"{base_slug}-{counter}"
+                counter += 1
+            self.slug = slug
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.name} ({self.designation})" if self.designation else self.name
+    
+    
 class Project(models.Model):
     class ProjectType(models.TextChoices):
         FINAL_YEAR = "FINAL_YEAR", "Final Year Project"
@@ -41,6 +92,12 @@ class Project(models.Model):
         BEGINNER = "BEGINNER", "Beginner"
         INTERMEDIATE = "INTERMEDIATE", "Intermediate"
         ADVANCED = "ADVANCED", "Advanced"
+    
+    mentors = models.ManyToManyField(
+        Mentor,
+        blank=True,
+        related_name="projects",
+    )
 
     department = models.ForeignKey(
         Department, on_delete=models.PROTECT, related_name="projects"
@@ -211,3 +268,5 @@ class ProjectVideo(models.Model):
 
     def __str__(self):
         return f"{self.title} ({self.project.project_code})"
+
+
