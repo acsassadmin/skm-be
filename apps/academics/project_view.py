@@ -916,3 +916,179 @@ class MentorView(APIView):
 
         mentor.delete()
         return success_response(message="Mentor deleted successfully.")
+    
+
+class ProjectOrderView(APIView):
+    """Manage student project enquiries/orders (GET, POST by student, PUT by admin ?id=, DELETE by admin ?id=)."""
+
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+    permission_classes = [IsAuthenticated]
+
+    @auto_schema(
+        summary="Get project orders",
+        params={
+            "id": int,
+            "enquiry_status": str,
+            "progress_status": str,
+            "project": int,
+            "mentor": int,
+            "search": str,
+        },
+        response=ProjectOrderSerializer,
+        many=True,
+    )
+    def get(self, request):
+        queryset = ProjectOrders.objects.select_related(
+            "project", "student__user", "assigned_mentor", "reviewed_by"
+        ).all()
+
+        # Non-admin users can only view their own project orders
+        if not is_admin_user(request.user):
+            student = getattr(request.user, "student_profile", None)
+            if not student:
+                return error_response(
+                    message="Student profile not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            queryset = queryset.filter(student=student)
+
+        order_id = request.query_params.get("id")
+        if order_id:
+            order = queryset.filter(id=order_id).first()
+            if not order:
+                return error_response(
+                    message="Project order not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=ProjectOrderSerializer(order).data,
+                message="Project order retrieved successfully.",
+            )
+
+        enquiry_status = request.query_params.get("enquiry_status")
+        if enquiry_status:
+            queryset = queryset.filter(enquiry_status=enquiry_status.upper())
+
+        progress_status = request.query_params.get("progress_status")
+        if progress_status:
+            queryset = queryset.filter(progress_status=progress_status.upper())
+
+        project_id = request.query_params.get("project")
+        if project_id:
+            queryset = queryset.filter(project_id=project_id)
+
+        mentor_id = request.query_params.get("mentor")
+        if mentor_id:
+            queryset = queryset.filter(assigned_mentor_id=mentor_id)
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                Q(project_code__icontains=search)
+                | Q(project__title__icontains=search)
+                | Q(student__user__full_name__icontains=search)
+                | Q(student__user__email__icontains=search)
+            )
+
+        serializer = ProjectOrderSerializer(queryset, many=True)
+        return success_response(
+            data=serializer.data,
+            message="Project orders retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Submit a project enquiry (Student)",
+        request=StudentProjectOrderCreateSerializer,
+        response=ProjectOrderSerializer,
+    )
+    def post(self, request):
+        serializer = StudentProjectOrderCreateSerializer(
+            data=request.data, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Project enquiry validation failed.",
+            )
+
+        order = serializer.save()
+        return success_response(
+            data=ProjectOrderSerializer(order).data,
+            message="Project enquiry submitted successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Review enquiry, assign mentor, update payment & progress (Admin)",
+        params={"id": int},
+        request=AdminProjectOrderUpdateSerializer,
+        response=ProjectOrderSerializer,
+    )
+    def put(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        order_id = request.query_params.get("id")
+        if not order_id:
+            return error_response(
+                message="Project order ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        order = ProjectOrders.objects.filter(id=order_id).first()
+        if not order:
+            return error_response(
+                message="Project order not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = AdminProjectOrderUpdateSerializer(
+            order, data=request.data, partial=True, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Project order update failed.",
+            )
+
+        updated_order = serializer.save()
+        return success_response(
+            data=ProjectOrderSerializer(updated_order).data,
+            message="Project order updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete project order (Admin)",
+        params={"id": int},
+    )
+    def delete(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        order_id = request.query_params.get("id")
+        if not order_id:
+            return error_response(
+                message="Project order ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        order = ProjectOrders.objects.filter(id=order_id).first()
+        if not order:
+            return error_response(
+                message="Project order not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        order.delete()
+        return success_response(message="Project order deleted successfully.")
+

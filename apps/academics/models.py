@@ -1,6 +1,11 @@
 from django.db import models
+from django.utils import timezone
 from django.utils.text import slugify
 from decimal import Decimal
+import uuid
+
+from accounts.models import StudentProfile,User
+
 
 class Department(models.Model):
     name = models.CharField(max_length=150, unique=True)  # e.g., Computer Science and Engineering
@@ -150,6 +155,14 @@ class Project(models.Model):
         default=Decimal("0.00"),
         help_text="Total estimated project cost (auto-updated from components or set manually)",
     )
+    
+    project_cost = models.DecimalField(
+            max_digits=10,
+            decimal_places=2,
+            default = Decimal("0.00"),
+            help_text=" Total  project cost ",
+        )
+    
     duration_weeks = models.PositiveIntegerField(default=8)
 
     # Engagement & Flags (Matching Product structure)
@@ -270,3 +283,150 @@ class ProjectVideo(models.Model):
         return f"{self.title} ({self.project.project_code})"
 
 
+class ProjectOrders(models.Model):
+    """Tracks a student's project application, admin approval, mentor assignment, payment, and progress."""
+
+    class EnquiryStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending Review"
+        ACCEPTED = "ACCEPTED", "Accepted"
+        REJECTED = "REJECTED", "Rejected"
+
+    class ProgressStatus(models.TextChoices):
+        NOT_STARTED = "NOT_STARTED", "Not Started"
+        PLANNING = "PLANNING", "Requirement & Planning"
+        IN_PROGRESS = "IN_PROGRESS", "In Progress"
+        TESTING = "TESTING", "Testing & Documentation"
+        COMPLETED = "COMPLETED", "Completed"
+        DELIVERED = "DELIVERED", "Delivered"
+
+    # Reference Code (e.g., PJ-2026-A1B2C3)
+    project_code = models.CharField(
+        max_length=30, unique=True, db_index=True, blank=True
+    )
+
+    # Core Links
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="applications",
+    )
+    student = models.ForeignKey(
+        StudentProfile,
+        on_delete=models.CASCADE,
+        related_name="project_applications",
+    )
+
+    # Step 1: Student Application Details
+    message = models.TextField(
+        blank=True,
+        help_text="Student's note or custom requirements when applying",
+    )
+    preferred_start_date = models.DateField(null=True, blank=True)
+
+    # Step 2: Admin Decision (Accept / Reject)
+    enquiry_status = models.CharField(
+        max_length=20,
+        choices=EnquiryStatus.choices,
+        default=EnquiryStatus.PENDING,
+        db_index=True,
+    )
+    rejection_reason = models.TextField(
+        blank=True,
+        help_text="Reason provided by admin if application is rejected",
+    )
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_project_applications",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    # Step 3: Post-Acceptance Assignment, Budget & Payment
+    assigned_mentor = models.ForeignKey(
+        Mentor,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="project_applications",
+        help_text="Mentor assigned by admin once accepted",
+    )
+    total_budget = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Final agreed project budget (defaults to project.project_cost if not set)",
+    )
+    amount_paid = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Total fee paid by the student so far",
+    )
+    
+    delivered_at = models.DateTimeField(null=True, blank=True)
+
+
+    # Step 4: Execution Tracking
+    progress_status = models.CharField(
+        max_length=20,
+        choices=ProgressStatus.choices,
+        default=ProgressStatus.NOT_STARTED,
+        db_index=True,
+    )
+    admin_notes = models.TextField(
+        blank=True,
+        help_text="Internal remarks by admin",
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Project Application"
+        verbose_name_plural = "Project Applications"
+        # constraints = [
+        #     models.UniqueConstraint(
+        #         fields=["project", "student"],
+        #         condition=models.Q(application_status__in=["PENDING", "ACCEPTED"]),
+        #         name="unique_active_application_per_student_project",
+        #     )
+        # ]
+
+    @property
+    def balance_amount(self) -> Decimal:
+        """Remaining fee payable by the student."""
+        return max(self.total_budget - self.amount_paid, Decimal("0.00"))
+
+    @property
+    def is_fully_paid(self) -> bool:
+        return self.total_budget > 0 and self.amount_paid >= self.total_budget
+
+    def save(self, *args, **kwargs):
+        if not self.project_code:
+            year = timezone.now().year
+            short_uid = uuid.uuid4().hex[:6].upper()
+            self.project_code = f"PJ-{year}-{short_uid}"
+
+        # Default total_budget from the selected project's project_cost if not manually set
+        if self.total_budget == Decimal("0.00") and self.project_id:
+            self.total_budget = self.project.project_cost
+        
+        # Auto-set delivered_at and increment mentor's guided count once on delivery
+        if self.progress_status == self.ProgressStatus.DELIVERED and not self.delivered_at:
+                self.delivered_at = timezone.now()
+                if self.assigned_mentor_id:
+                    Mentor.objects.filter(pk=self.assigned_mentor_id).update(
+                        projects_guided_count=models.F("projects_guided_count") + 1
+                    )
+
+
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return (
+            f"{self.application_code} | "
+            f"{self.student.user.full_name} - {self.project.title} ({self.enquiry_status})"
+        )

@@ -1,6 +1,7 @@
 from django.db import transaction
 from rest_framework import serializers
 import json
+from django.utils import timezone
 
 from .models import *
 
@@ -121,6 +122,7 @@ class ProjectSerializer(serializers.ModelSerializer):
             "documentation_file",
             "synopsis_file",
             "estimated_budget",
+            "project_cost",
             "duration_weeks",
             "average_rating",
             "review_count",
@@ -307,3 +309,188 @@ class MentorSerializer(serializers.ModelSerializer):
     #         {"id": i.id, "title": i.title}
     #         for i in obj.internships.all()
     #     ]
+    
+
+class ProjectOrderSerializer(serializers.ModelSerializer):
+    """Read serializer returning full project order, student, mentor, and payment details."""
+
+    project_title = serializers.CharField(source="project.title", read_only=True)
+    catalog_project_code = serializers.CharField(
+        source="project.project_code", read_only=True
+    )
+    student_name = serializers.CharField(
+        source="student.user.full_name", read_only=True
+    )
+    student_email = serializers.EmailField(
+        source="student.user.email", read_only=True
+    )
+    student_phone = serializers.CharField(
+        source="student.user.phone", read_only=True
+    )
+    college_name = serializers.CharField(
+        source="student.college_name", read_only=True
+    )
+    course = serializers.CharField(
+        source="student.course", read_only=True
+    )
+    year_of_completion = serializers.IntegerField(
+        source="student.year_of_completion", read_only=True
+    )
+    mentor_name = serializers.CharField(
+        source="assigned_mentor.name", read_only=True, default=None
+    )
+    mentor_designation = serializers.CharField(
+        source="assigned_mentor.designation", read_only=True, default=None
+    )
+    reviewed_by_name = serializers.CharField(
+        source="reviewed_by.full_name", read_only=True, default=None
+    )
+    balance_amount = serializers.DecimalField(
+        max_digits=10, decimal_places=2, read_only=True
+    )
+    is_fully_paid = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = ProjectOrders
+        fields = [
+            "id",
+            "project_code",
+            "project",
+            "project_title",
+            "catalog_project_code",
+            "student",
+            "student_name",
+            "student_email",
+            "student_phone",
+            "college_name",
+            "course",
+            "year_of_completion",
+            "message",
+            "preferred_start_date",
+            "enquiry_status",
+            "rejection_reason",
+            "reviewed_by",
+            "reviewed_by_name",
+            "reviewed_at",
+            "assigned_mentor",
+            "mentor_name",
+            "mentor_designation",
+            "total_budget",
+            "amount_paid",
+            "balance_amount",
+            "is_fully_paid",
+            "progress_status",
+            "delivered_at",
+            "admin_notes",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class StudentProjectOrderCreateSerializer(serializers.ModelSerializer):
+    """Used by logged-in students when submitting a new project enquiry/order."""
+
+    class Meta:
+        model = ProjectOrders
+        fields = [
+            "project",
+            "message",
+            "preferred_start_date",
+        ]
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        student = getattr(request.user, "student_profile", None)
+        if not student:
+            raise serializers.ValidationError(
+                "Please complete your student profile before applying for a project."
+            )
+
+        project = attrs["project"]
+        if not project.is_active:
+            raise serializers.ValidationError(
+                {"project": "This project is currently inactive and not accepting enquiries."}
+            )
+
+        already_active = ProjectOrders.objects.filter(
+            project=project,
+            student=student,
+            enquiry_status__in=[
+                ProjectOrders.EnquiryStatus.PENDING,
+                ProjectOrders.EnquiryStatus.ACCEPTED,
+            ],
+        ).exists()
+        if already_active:
+            raise serializers.ValidationError(
+                "You already have a pending or accepted enquiry for this project."
+            )
+
+        attrs["student"] = student
+        return attrs
+
+
+class AdminProjectOrderUpdateSerializer(serializers.ModelSerializer):
+    """Used by admins to accept/reject enquiries, assign a mentor, update budget/payments, and track progress."""
+
+    class Meta:
+        model = ProjectOrders
+        fields = [
+            "enquiry_status",
+            "rejection_reason",
+            "assigned_mentor",
+            "total_budget",
+            "amount_paid",
+            "progress_status",
+            "admin_notes",
+        ]
+
+    def validate(self, attrs):
+        instance = self.instance
+        new_status = attrs.get("enquiry_status", instance.enquiry_status)
+        rejection_reason = attrs.get("rejection_reason", instance.rejection_reason)
+        progress_status = attrs.get("progress_status", instance.progress_status)
+        total_budget = attrs.get("total_budget", instance.total_budget)
+        amount_paid = attrs.get("amount_paid", instance.amount_paid)
+
+        # Require rejection reason when rejecting
+        if new_status == ProjectOrders.EnquiryStatus.REJECTED and not rejection_reason:
+            raise serializers.ValidationError(
+                {"rejection_reason": "Please provide a reason when rejecting this enquiry."}
+            )
+
+        # Prevent assigning mentor or updating progress if enquiry is not accepted
+        if new_status != ProjectOrders.EnquiryStatus.ACCEPTED:
+            if "assigned_mentor" in attrs and attrs["assigned_mentor"] is not None:
+                raise serializers.ValidationError(
+                    {"assigned_mentor": "Accept the enquiry before assigning a mentor."}
+                )
+            if (
+                "progress_status" in attrs
+                and progress_status != ProjectOrders.ProgressStatus.NOT_STARTED
+            ):
+                raise serializers.ValidationError(
+                    {"progress_status": "Project progress can only be updated after acceptance."}
+                )
+
+        if total_budget < 0 or amount_paid < 0:
+            raise serializers.ValidationError("Budget and paid amounts cannot be negative.")
+
+        if amount_paid > total_budget:
+            raise serializers.ValidationError(
+                {"amount_paid": "Amount paid cannot exceed the total project budget."}
+            )
+
+        return attrs
+
+    def update(self, instance, validated_data):
+        request = self.context.get("request")
+        new_status = validated_data.get("enquiry_status")
+
+        if new_status and new_status != instance.enquiry_status:
+            instance.reviewed_by = request.user
+            instance.reviewed_at = timezone.now()
+            if new_status == ProjectOrders.EnquiryStatus.ACCEPTED:
+                instance.rejection_reason = ""
+
+        return super().update(instance, validated_data)

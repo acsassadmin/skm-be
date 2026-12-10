@@ -3,9 +3,10 @@ from .project_view import *
 
 urlpatterns = [
     path("departments/", DepartmentView.as_view(), name="departments"),
+    path("mentors/", MentorView.as_view(), name="mentor-list"),
     path("projects/", ProjectView.as_view(), name="projects"),
     path("project-components/", ProjectComponentView.as_view(), name="project-components"),
     path("project-images/", ProjectImageView.as_view(), name="project-images"),
     path("project-videos/", ProjectVideoView.as_view(), name="project-videos"),
-    path("mentors/", MentorView.as_view(), name="mentor-list"),
+    path("project-orders/", ProjectOrderView.as_view(), name="project-orders"),
 ]
