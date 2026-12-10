@@ -957,7 +957,10 @@ class InternshipProgramView(APIView):
     """
 
     parser_classes = [JSONParser, MultiPartParser, FormParser]
-
+    def get_authenticators(self):
+        if getattr(self.request, "method", None) == 'GET':
+            return[]
+        return super().get_authenticators()
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
@@ -983,7 +986,8 @@ class InternshipProgramView(APIView):
                 message="Internship program retrieved successfully.",
             )
 
-        qs = InternshipProgram.objects.all().order_by("-created_at")
+        # qs = InternshipProgram.objects.all().order_by("-created_at")
+        qs = InternshipProgram.objects.filter(is_active=True).order_by("-created_at")
         if not (request.user.is_authenticated and (request.user.is_superuser or request.user.has_role("ADMIN"))):
             qs = qs.filter(is_active=True)
 
