@@ -33,10 +33,9 @@ class JWTMiddleware(MiddlewareMixin):
             '/api/redoc/',
             '/api/core/contact/',
             '/api/core/enquiry/',
-            '/api/catalogue/products/'
+            '/api/catalogue/products/',
+            '/api/academics/intern-program/'
             
-            
-           
         ]
         
         if request.path in exempt_paths:

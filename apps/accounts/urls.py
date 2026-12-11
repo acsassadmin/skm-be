@@ -18,6 +18,4 @@ urlpatterns = [
         path("modules/", ModuleAPIView.as_view(), name="modules"),
         path("forgot-password/", ForgotPasswordAPIView.as_view(), name="forgot-password"),
         path("reset-password/", ResetPasswordAPIView.as_view(), name="reset-password"),
-        path("intern-program/", InternshipProgramView.as_view(), name="internship-programs"),
-        path("intern-reg/", InternshipRegistrationView.as_view(), name="internship-registrations"),
     ]

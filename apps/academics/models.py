@@ -4,7 +4,7 @@ from django.utils.text import slugify
 from decimal import Decimal
 import uuid
 
-from accounts.models import StudentProfile,User
+from accounts.models import  StudentProfile, User
 
 
 class Department(models.Model):
@@ -430,3 +430,147 @@ class ProjectOrders(models.Model):
             f"{self.application_code} | "
             f"{self.student.user.full_name} - {self.project.title} ({self.enquiry_status})"
         )
+
+
+class InternshipProgram(models.Model):
+    """Predefined internship tracks/domains offered on the portal."""
+
+    title = models.CharField(max_length=150)  # e.g., Full Stack Web Development, AI/ML, IoT
+    department = models.CharField(max_length=100, blank=True)  # e.g., CSE, ECE, Mechanical
+    description = models.TextField(blank=True)
+    default_duration_days = models.PositiveIntegerField(default=30)
+    fee = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.title} ({self.default_duration_days} Days)"
+
+
+class InternshipRegistration(models.Model):
+    """
+    Handles internship registrations for both Current Students and Passed-Out Graduates.
+    Base academic details (college, degree, course, year_of_completion, roll_number, resume)
+    are pulled from User -> StudentProfile.
+    """
+
+    class ApplicantType(models.TextChoices):
+        STUDENT = "STUDENT", "Current Student"
+        GRADUATE = "GRADUATE", "Graduated / Passed Out"
+
+    class InternshipMode(models.TextChoices):
+        ONLINE = "ONLINE", "Online"
+        OFFLINE = "OFFLINE", "Offline"
+        HYBRID = "HYBRID", "Hybrid"
+
+    class BatchSlot(models.TextChoices):
+        REGULAR = "REGULAR", "Regular (Daytime)"
+        MORNING = "MORNING", "Morning Batch"
+        EVENING = "EVENING", "Evening Batch"
+        WEEKEND = "WEEKEND", "Weekend Batch"
+
+    class EmploymentStatus(models.TextChoices):
+        FRESHER = "FRESHER", "Fresher / Job Seeker"
+        WORKING = "WORKING", "Working Professional"
+        CAREER_BREAK = "CAREER_BREAK", "Career Break"
+
+    class ApplicationStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending Review"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+        ONGOING = "ONGOING", "Ongoing"
+        COMPLETED = "COMPLETED", "Completed"
+        DROPPED = "DROPPED", "Dropped"
+
+    # Unique Tracking Identifiers (for admin tracking & QR certificate verification)
+    registration_id = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
+    application_number = models.CharField(max_length=25, unique=True, blank=True, db_index=True)
+
+    # Linked User & Allocated Faculty Mentor
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="internship_registrations"
+    )
+    assigned_mentor = models.ForeignKey(
+        Mentor,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="mentored_internships",
+    )
+
+    # Applicant Category Switch
+    applicant_type = models.CharField(
+        max_length=15, choices=ApplicantType.choices, default=ApplicantType.STUDENT
+    )
+
+    # Current Student-Specific Fields (Null/Blank if Graduate)
+    current_year = models.PositiveSmallIntegerField(null=True, blank=True)
+    current_semester = models.PositiveSmallIntegerField(null=True, blank=True)
+    noc_document = models.FileField(
+        upload_to="internships/noc/", null=True, blank=True
+    )
+
+    # Passed-Out / Graduate-Specific Fields (Null/Blank if Student)
+    employment_status = models.CharField(
+        max_length=20, choices=EmploymentStatus.choices, blank=True
+    )
+    graduation_document = models.FileField(
+        upload_to="internships/graduation_docs/",
+        null=True,
+        blank=True,
+        help_text="Provisional certificate, degree certificate, or final semester marksheet",
+    )
+
+    # Common Verification Document (College ID for Students, Govt ID for Graduates)
+    id_proof = models.FileField(upload_to="internships/id_proofs/")
+
+    # Internship Program & Schedule Preferences
+    program = models.ForeignKey(
+        InternshipProgram,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="registrations",
+    )
+    custom_domain = models.CharField(
+        max_length=150,
+        blank=True,
+        help_text="Used if applicant enters a custom domain instead of a predefined program",
+    )
+    mode = models.CharField(
+        max_length=15, choices=InternshipMode.choices, default=InternshipMode.ONLINE
+    )
+    batch_preference = models.CharField(
+        max_length=15, choices=BatchSlot.choices, default=BatchSlot.REGULAR
+    )
+    duration_days = models.PositiveIntegerField(default=30)
+    preferred_start_date = models.DateField()
+    actual_start_date = models.DateField(null=True, blank=True)
+    actual_end_date = models.DateField(null=True, blank=True)
+
+    # Application Workflow & Review
+    status = models.CharField(
+        max_length=15,
+        choices=ApplicationStatus.choices,
+        default=ApplicationStatus.PENDING,
+        db_index=True,
+    )
+    admin_remarks = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def save(self, *args, **kwargs):
+        if not self.application_number:
+            year = timezone.now().year
+            short_uid = uuid.uuid4().hex[:6].upper()
+            self.application_number = f"INT-{year}-{short_uid}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        domain_name = self.program.title if self.program else self.custom_domain
+        return f"{self.application_number} - {self.user.full_name} ({domain_name})"

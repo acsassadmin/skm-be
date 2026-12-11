@@ -1,5 +1,6 @@
 from django.urls import path
 from .project_view import *
+from .internship_view import InternshipRegistrationView, InternshipProgramView
 
 urlpatterns = [
     path("departments/", DepartmentView.as_view(), name="departments"),
@@ -9,4 +10,6 @@ urlpatterns = [
     path("project-images/", ProjectImageView.as_view(), name="project-images"),
     path("project-videos/", ProjectVideoView.as_view(), name="project-videos"),
     path("project-orders/", ProjectOrderView.as_view(), name="project-orders"),
+    path("intern-program/", InternshipProgramView.as_view(), name="internship-programs"),
+    path("intern-reg/", InternshipRegistrationView.as_view(), name="internship-registrations"),
 ]
