@@ -2,6 +2,7 @@ from django.db import models
 from django.utils import timezone
 from django.utils.text import slugify
 from decimal import Decimal
+from datetime import timedelta
 import uuid
 
 from accounts.models import  StudentProfile, User
@@ -564,13 +565,142 @@ class InternshipRegistration(models.Model):
     class Meta:
         ordering = ["-created_at"]
 
+    # def save(self, *args, **kwargs):
+    #     if not self.application_number:
+    #         year = timezone.now().year
+    #         short_uid = uuid.uuid4().hex[:6].upper()
+    #         self.application_number = f"INT-{year}-{short_uid}"
+    #     super().save(*args, **kwargs)
+
+    def __str__(self):
+        domain_name = self.program.title if self.program else self.custom_domain
+        return f"{self.application_number} - {self.user.full_name} ({domain_name})"
+    
+    def generate_attendance_schedule(self, skip_sundays=True):
+        """
+        Generates daily InternshipAttendance rows for `self.duration_days`
+        starting from `actual_start_date` (or `preferred_start_date`).
+        """
+        start_date = self.actual_start_date or self.preferred_start_date
+        if not start_date or not self.duration_days:
+            return
+
+        # Auto-fill actual_start_date if empty
+        if not self.actual_start_date:
+            self.actual_start_date = start_date
+
+        records = []
+        current_date = start_date
+        day_count = 1
+
+        while day_count <= self.duration_days:
+            # Skip Sundays (weekday() == 6) if skip_sundays=True
+            if skip_sundays and current_date.weekday() == 6:
+                current_date += timedelta(days=1)
+                continue
+
+            records.append(
+                InternshipAttendance(
+                    registration=self,
+                    user=self.user,
+                    day_number=day_count,
+                    date=current_date,
+                    status=InternshipAttendance.AttendanceStatus.PENDING,
+                )
+            )
+            last_working_date = current_date
+            day_count += 1
+            current_date += timedelta(days=1)
+
+        # Auto-set actual_end_date if empty
+        if records and not self.actual_end_date:
+            self.actual_end_date = last_working_date
+
+        InternshipAttendance.objects.bulk_create(records, ignore_conflicts=True)
+
     def save(self, *args, **kwargs):
         if not self.application_number:
             year = timezone.now().year
             short_uid = uuid.uuid4().hex[:6].upper()
             self.application_number = f"INT-{year}-{short_uid}"
+
+        is_approving = False
+        if self.pk:
+            old_status = (
+                InternshipRegistration.objects.filter(pk=self.pk)
+                .values_list("status", flat=True)
+                .first()
+            )
+            if old_status != self.ApplicationStatus.APPROVED and self.status == self.ApplicationStatus.APPROVED:
+                is_approving = True
+        elif self.status == self.ApplicationStatus.APPROVED:
+            is_approving = True
+
+        # Ensure start/end dates are populated before saving
+        if is_approving and not self.actual_start_date:
+            self.actual_start_date = self.preferred_start_date
+
         super().save(*args, **kwargs)
 
+        if is_approving:
+            self.generate_attendance_schedule(skip_sundays=True)
+
+
+class InternshipAttendance(models.Model):
+    """Daily attendance sheet for an approved InternshipRegistration."""
+
+    class AttendanceStatus(models.TextChoices):
+        PENDING = "PENDING", "Not Marked"
+        PRESENT = "PRESENT", "Present"
+        ABSENT = "ABSENT", "Absent"
+        LATE = "LATE", "Late"
+        HALF_DAY = "HALF_DAY", "Half Day"
+        EXCUSED = "EXCUSED", "Excused / Leave"
+        HOLIDAY = "HOLIDAY", "Holiday"
+
+    registration = models.ForeignKey(
+        InternshipRegistration,
+        on_delete=models.CASCADE,
+        related_name="attendance_records",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="internship_attendances",
+    )
+    day_number = models.PositiveIntegerField(
+        help_text="Sequential working day number (Day 1, Day 2, ...)"
+    )
+    date = models.DateField(db_index=True)
+    status = models.CharField(
+        max_length=15,
+        choices=AttendanceStatus.choices,
+        default=AttendanceStatus.PENDING,
+        db_index=True,
+    )
+    remarks = models.CharField(max_length=255, blank=True)
+
+    # Audit trail: Mentor or Admin who marked the attendance
+    marked_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="marked_internship_attendances",
+    )
+    marked_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["date", "day_number"]
+        unique_together = ("registration", "date")
+        verbose_name = "Internship Attendance"
+        verbose_name_plural = "Internship Attendances"
+
     def __str__(self):
-        domain_name = self.program.title if self.program else self.custom_domain
-        return f"{self.application_number} - {self.user.full_name} ({domain_name})"
+        return (
+            f"{self.registration.application_number} | "
+            f"Day {self.day_number} ({self.date}) - {self.status}"
+        )

@@ -662,3 +662,66 @@ class InternshipAdminActionSerializer(serializers.ModelSerializer):
                 {"assigned_mentor": "A faculty mentor must be assigned before approving the internship."}
             )
         return attrs
+    
+
+class InternshipAttendanceSerializer(serializers.ModelSerializer):
+    application_number = serializers.CharField(
+        source="registration.application_number", read_only=True
+    )
+    student_name = serializers.CharField(
+        source="user.full_name", read_only=True
+    )
+    student_email = serializers.EmailField(
+        source="user.email", read_only=True
+    )
+    program_title = serializers.SerializerMethodField(read_only=True)
+    marked_by_name = serializers.CharField(
+        source="marked_by.full_name", read_only=True, default=None
+    )
+
+    class Meta:
+        model = InternshipAttendance
+        fields = [
+            "id",
+            "registration",
+            "application_number",
+            "user",
+            "student_name",
+            "student_email",
+            "program_title",
+            "day_number",
+            "date",
+            "status",
+            "remarks",
+            "marked_by",
+            "marked_by_name",
+            "marked_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "registration",
+            "user",
+            "day_number",
+            "date",
+            "marked_by",
+            "marked_at",
+            "updated_at",
+        ]
+
+    def get_program_title(self, obj):
+        return (
+            obj.registration.program.title
+            if obj.registration.program
+            else obj.registration.custom_domain
+        )
+
+class MarkAttendanceSerializer(serializers.Serializer):
+    """Used by Mentor or Admin to mark single or bulk attendance records."""
+
+    attendance_id = serializers.IntegerField()
+    status = serializers.ChoiceField(
+        choices=InternshipAttendance.AttendanceStatus.choices
+    )
+    remarks = serializers.CharField(required=False, allow_blank=True, default="")
+

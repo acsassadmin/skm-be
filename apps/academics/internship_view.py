@@ -4,13 +4,40 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
-
-from utils.filters import apply_search_and_filters
+from django.db.models import  Q 
 
 from .models import *
 from .serializers import *
 from utils.responses import success_response, error_response
+from utils.filters import apply_search_and_filters
 from utils.pagination import StandardPagination
+
+def is_admin_user(user) -> bool:
+    return bool(user and user.is_authenticated and (user.is_superuser or user.has_role("ADMIN")))
+
+def is_mentor_user(user):
+    """Checks whether the logged-in user is linked to a Mentor profile or has MENTOR role."""
+    if not user or not user.is_authenticated:
+        return False
+    return (
+        hasattr(user, "mentor_profile")
+        or Mentor.objects.filter(email__iexact=user.email, is_active=True).exists()
+        or (hasattr(user, "has_role") and user.has_role("MENTOR"))
+    )
+
+def can_mark_attendance(user, registration):
+    """Admin can mark any intern; Mentor can mark interns assigned to them."""
+    if is_admin_user(user):
+        return True
+    if not registration.assigned_mentor:
+        return False
+    # Matches either a OneToOne user link on Mentor or matching email
+    if getattr(registration.assigned_mentor, "user_id", None) == user.id:
+        return True
+    return (
+        registration.assigned_mentor.email
+        and registration.assigned_mentor.email.lower() == user.email.lower()
+    )
 
 class InternshipProgramView(APIView):
     """
@@ -163,10 +190,10 @@ class InternshipProgramView(APIView):
 
 class InternshipRegistrationView(APIView):
     """
-    GET    /api/internships/registrations/         -> List registrations (scoped by role) or ?id=
-    POST   /api/internships/registrations/         -> Apply for an internship (Student / Graduate)
-    PUT    /api/internships/registrations/?id=1    -> Update application (Student if PENDING) or Admin/Faculty review
-    DELETE /api/internships/registrations/?id=1    -> Cancel/Withdraw application (if PENDING)
+    GET    /api/academics/intern-reg/       -> List registrations (scoped by role) or ?id=
+    POST   /api/academics/intern-reg/       -> Apply for an internship (Student / Graduate)
+    PUT    /api/academics/intern-reg/?id=1  -> Update application (Student if PENDING) or Admin/Mentor review
+    DELETE /api/academics/intern-reg/?id=1  -> Cancel/Withdraw application (if PENDING)
     """
 
     permission_classes = [IsAuthenticated]
@@ -177,13 +204,18 @@ class InternshipRegistrationView(APIView):
             "user",
             "user__student_profile",
             "assigned_mentor",
-            "assigned_mentor__user",
             "program",
         )
         if user.is_superuser or user.has_role("ADMIN"):
             return base_qs
-        if user.has_role("FACULTY") and hasattr(user, "faculty_profile"):
-            return base_qs.filter(assigned_mentor=user.faculty_profile)
+
+        # Scope to assigned Mentor (supports OneToOne mentor_profile or matching email)
+        if is_mentor_user(user):
+            mentor_filter = Q(assigned_mentor__email__iexact=user.email)
+            if hasattr(user, "mentor_profile"):
+                mentor_filter |= Q(assigned_mentor=user.mentor_profile)
+            return base_qs.filter(mentor_filter)
+
         return base_qs.filter(user=user)
 
     @auto_schema(
@@ -203,7 +235,9 @@ class InternshipRegistrationView(APIView):
                     message="Internship registration not found.",
                     status_code=status.HTTP_404_NOT_FOUND,
                 )
-            serializer = InternshipRegistrationSerializer(obj, context={"request": request})
+            serializer = InternshipRegistrationSerializer(
+                obj, context={"request": request}
+            )
             return success_response(
                 data=serializer.data,
                 message="Internship registration retrieved successfully.",
@@ -227,12 +261,14 @@ class InternshipRegistrationView(APIView):
                 "program": "program_id",
             },
         )
-
         paginator = StandardPagination()
         page = paginator.paginate_queryset(qs, request)
-        serializer = InternshipRegistrationSerializer(page, many=True, context={"request": request})
+        serializer = InternshipRegistrationSerializer(
+            page, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(
-            serializer.data, message="Internship registrations retrieved successfully."
+            serializer.data,
+            message="Internship registrations retrieved successfully.",
         )
 
     @auto_schema(
@@ -252,10 +288,11 @@ class InternshipRegistrationView(APIView):
                 message="Internship registration validation failed.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
-
         registration = serializer.save(user=request.user)
         return success_response(
-            data=InternshipRegistrationSerializer(registration, context={"request": request}).data,
+            data=InternshipRegistrationSerializer(
+                registration, context={"request": request}
+            ).data,
             message="Internship application submitted successfully!",
             status_code=status.HTTP_201_CREATED,
         )
@@ -273,7 +310,6 @@ class InternshipRegistrationView(APIView):
                 errors={"id": "Query parameter ?id= is required."},
                 message="Registration ID is required.",
             )
-
         qs = self._get_scoped_queryset(request.user)
         obj = qs.filter(id=reg_id).first()
         if not obj:
@@ -285,7 +321,7 @@ class InternshipRegistrationView(APIView):
         is_staff_reviewer = (
             request.user.is_superuser
             or request.user.has_role("ADMIN")
-            or request.user.has_role("FACULTY")
+            or is_mentor_user(request.user)
         )
 
         if is_staff_reviewer:
@@ -295,7 +331,9 @@ class InternshipRegistrationView(APIView):
         else:
             if obj.status != InternshipRegistration.ApplicationStatus.PENDING:
                 return error_response(
-                    errors={"detail": "Only pending applications can be edited by the applicant."},
+                    errors={
+                        "detail": "Only pending applications can be edited by the applicant."
+                    },
                     message="Application locked for editing.",
                     status_code=status.HTTP_400_BAD_REQUEST,
                 )
@@ -310,7 +348,9 @@ class InternshipRegistrationView(APIView):
 
         updated_obj = serializer.save()
         return success_response(
-            data=InternshipRegistrationSerializer(updated_obj, context={"request": request}).data,
+            data=InternshipRegistrationSerializer(
+                updated_obj, context={"request": request}
+            ).data,
             message="Internship registration updated successfully.",
         )
 
@@ -325,7 +365,6 @@ class InternshipRegistrationView(APIView):
                 errors={"id": "Query parameter ?id= is required."},
                 message="Registration ID is required.",
             )
-
         qs = self._get_scoped_queryset(request.user)
         obj = qs.filter(id=reg_id).first()
         if not obj:
@@ -333,7 +372,6 @@ class InternshipRegistrationView(APIView):
                 message="Internship registration not found.",
                 status_code=status.HTTP_404_NOT_FOUND,
             )
-
         if not (request.user.is_superuser or request.user.has_role("ADMIN")):
             if obj.status != InternshipRegistration.ApplicationStatus.PENDING:
                 return error_response(
@@ -341,6 +379,160 @@ class InternshipRegistrationView(APIView):
                     message="Cannot withdraw application.",
                     status_code=status.HTTP_400_BAD_REQUEST,
                 )
-
         obj.delete()
-        return success_response(message="Internship registration removed successfully.")
+        return success_response(
+            message="Internship registration removed successfully."
+        )
+
+class InternshipAttendanceView(APIView):
+    """View and mark daily internship attendance (GET for student/mentor/admin, PUT for mentor/admin)."""
+
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+    permission_classes = [IsAuthenticated]
+
+    @auto_schema(
+        summary="Get internship attendance sheet & summary",
+        params={"registration": int, "user": int, "date": str, "status": str},
+        response=InternshipAttendanceSerializer,
+        many=True,
+    )
+    def get(self, request):
+        queryset = InternshipAttendance.objects.select_related(
+            "registration__program",
+            "registration__assigned_mentor",
+            "user",
+            "marked_by",
+        ).all()
+
+        # Role-based scoping
+        if is_admin_user(request.user):
+            pass
+        elif is_mentor_user(request.user):
+            queryset = queryset.filter(
+                Q(registration__assigned_mentor__email__iexact=request.user.email)
+                | Q(user=request.user)
+            )
+        else:
+            queryset = queryset.filter(user=request.user)
+
+        registration_id = request.query_params.get("registration")
+        if registration_id:
+            queryset = queryset.filter(registration_id=registration_id)
+
+        user_id = request.query_params.get("user")
+        if user_id and is_admin_user(request.user):
+            queryset = queryset.filter(user_id=user_id)
+
+        date_str = request.query_params.get("date")
+        if date_str:
+            queryset = queryset.filter(date=date_str)
+
+        att_status = request.query_params.get("status")
+        if att_status:
+            queryset = queryset.filter(status=att_status.upper())
+
+        # Summary counts when filtered for a specific registration
+        summary = None
+        if registration_id:
+            total = queryset.count()
+            present = queryset.filter(
+                status__in=[
+                    InternshipAttendance.AttendanceStatus.PRESENT,
+                    InternshipAttendance.AttendanceStatus.LATE,
+                ]
+            ).count()
+            half_day = queryset.filter(
+                status=InternshipAttendance.AttendanceStatus.HALF_DAY
+            ).count()
+            absent = queryset.filter(
+                status=InternshipAttendance.AttendanceStatus.ABSENT
+            ).count()
+            pending = queryset.filter(
+                status=InternshipAttendance.AttendanceStatus.PENDING
+            ).count()
+            effective_present = present + (0.5 * half_day)
+            marked_days = total - pending
+            percentage = (
+                round((effective_present / marked_days) * 100, 2)
+                if marked_days > 0
+                else 0.0
+            )
+            summary = {
+                "total_days": total,
+                "marked_days": marked_days,
+                "pending_days": pending,
+                "present": present,
+                "half_day": half_day,
+                "absent": absent,
+                "attendance_percentage": percentage,
+            }
+
+        serializer = InternshipAttendanceSerializer(queryset, many=True)
+        return success_response(
+            data={"summary": summary, "records": serializer.data}
+            if summary
+            else serializer.data,
+            message="Internship attendance retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Mark single or bulk internship attendance (Mentor or Admin)",
+        request=MarkAttendanceSerializer(many=True),
+        response=InternshipAttendanceSerializer(many=True),
+    )
+    def put(self, request):
+        is_many = isinstance(request.data, list)
+        serializer = MarkAttendanceSerializer(data=request.data, many=is_many)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Invalid attendance data.",
+            )
+
+        items = serializer.validated_data if is_many else [serializer.validated_data]
+        att_ids = [item["attendance_id"] for item in items]
+
+        records_map = {
+            rec.id: rec
+            for rec in InternshipAttendance.objects.select_related(
+                "registration__assigned_mentor"
+            ).filter(id__in=att_ids)
+        }
+
+        if len(records_map) != len(set(att_ids)):
+            return error_response(
+                message="One or more attendance IDs were not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        now = timezone.now()
+        updated_records = []
+
+        for item in items:
+            record = records_map[item["attendance_id"]]
+            if not can_mark_attendance(request.user, record.registration):
+                return error_response(
+                    message=f"You do not have permission to mark attendance for {record.registration.application_number}.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
+
+            record.status = item["status"]
+            record.remarks = item.get("remarks", record.remarks)
+            record.marked_by = request.user
+            record.marked_at = now
+            updated_records.append(record)
+
+        InternshipAttendance.objects.bulk_update(
+            updated_records, ["status", "remarks", "marked_by", "marked_at", "updated_at"]
+        )
+
+        return success_response(
+            data=InternshipAttendanceSerializer(
+                updated_records, many=is_many
+            ).data
+            if is_many
+            else InternshipAttendanceSerializer(updated_records[0]).data,
+            message="Attendance marked successfully.",
+        )
