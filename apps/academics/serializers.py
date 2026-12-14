@@ -725,3 +725,60 @@ class MarkAttendanceSerializer(serializers.Serializer):
     )
     remarks = serializers.CharField(required=False, allow_blank=True, default="")
 
+class InternshipCertificateSerializer(serializers.ModelSerializer):
+    user_id = serializers.IntegerField(source="user.id", read_only=True)
+    student_id = serializers.IntegerField(source="student.id", read_only=True, default=None)
+    student_name = serializers.CharField(source="user.full_name", read_only=True)
+    student_email = serializers.EmailField(source="user.email", read_only=True)
+    student_photo = serializers.ImageField(source="user.photo", read_only=True)
+    college_name = serializers.CharField(source="student.college_name", read_only=True, default="")
+    application_number = serializers.CharField(
+        source="registration.application_number", read_only=True
+    )
+    program_title = serializers.SerializerMethodField(read_only=True)
+    duration_days = serializers.IntegerField(
+        source="registration.duration_days", read_only=True
+    )
+    mentor_name = serializers.CharField(
+        source="registration.assigned_mentor.name", read_only=True, default=None
+    )
+    verification_url = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = InternshipCertificate
+        fields = [
+            "id",
+            "registration",
+            "application_number",
+            "user_id",
+            "student_id",
+            "student_name",
+            "student_email",
+            "student_photo",
+            "college_name",
+            "certificate_number",
+            "verification_token",
+            "verification_url",
+            "program_title",
+            "duration_days",
+            "mentor_name",
+            "issued_date",
+            "qr_code",
+            "certificate_pdf",
+            "is_revoked",
+            "remarks",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_program_title(self, obj):
+        return (
+            obj.registration.program.title
+            if obj.registration.program
+            else obj.registration.custom_domain
+        )
+
+    def get_verification_url(self, obj):
+        request = self.context.get("request")
+        base_url = request.build_absolute_uri("/").rstrip("/") if request else ""
+        return obj.get_verification_url(base_url=base_url)

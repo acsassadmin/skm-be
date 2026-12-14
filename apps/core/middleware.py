@@ -34,11 +34,17 @@ class JWTMiddleware(MiddlewareMixin):
             '/api/core/contact/',
             '/api/core/enquiry/',
             '/api/catalogue/products/',
-            '/api/academics/intern-program/'
+            '/api/academics/intern-program/',
             
         ]
         
-        if request.path in exempt_paths:
+        exempt_prefixes = (
+            "/api/academics/verify-certificate/",
+        )
+            
+        
+        
+        if request.path in exempt_paths or request.path.startswith(exempt_prefixes):
             return None
 
         # 3. Get the Authorization header

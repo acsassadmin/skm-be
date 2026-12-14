@@ -1,9 +1,15 @@
+from django.core.files.base import ContentFile
 from django.db import models
+from django.urls import reverse 
 from django.utils import timezone
 from django.utils.text import slugify
 from decimal import Decimal
 from datetime import timedelta
+import io
 import uuid
+import qrcode
+
+
 
 from accounts.models import  StudentProfile, User
 
@@ -704,3 +710,96 @@ class InternshipAttendance(models.Model):
             f"{self.registration.application_number} | "
             f"Day {self.day_number} ({self.date}) - {self.status}"
         )
+
+
+class InternshipCertificate(models.Model):
+    """Completion certificate with QR verification and student photo for an InternshipRegistration."""
+
+    registration = models.OneToOneField(
+        InternshipRegistration,
+        on_delete=models.CASCADE,
+        related_name="certificate",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="internship_certificates",
+        null=True,
+        blank=True,
+    )
+    student = models.ForeignKey(
+        StudentProfile,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="internship_certificates",
+    )
+    certificate_number = models.CharField(
+        max_length=35, unique=True, db_index=True, blank=True
+    )
+    verification_token = models.UUIDField(
+        default=uuid.uuid4, unique=True, editable=False, db_index=True
+    )
+    issued_date = models.DateField(default=timezone.localdate)
+    issued_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="issued_internship_certificates",
+    )
+
+    qr_code = models.ImageField(
+        upload_to="internships/certificates/qr/", blank=True, null=True
+    )
+    certificate_pdf = models.FileField(
+        upload_to="internships/certificates/pdfs/", blank=True, null=True
+    )
+    is_revoked = models.BooleanField(default=False)
+    remarks = models.CharField(max_length=255, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-issued_date", "-created_at"]
+
+    def get_verification_url(self, base_url="https://yourdomain.com"):
+            path = reverse(
+                "verify-internship-certificate",
+                kwargs={"token": self.verification_token},
+            )
+            return f"{base_url.rstrip('/')}{path}"
+
+    def generate_qr_image(self, base_url="https://yourdomain.com"):
+        qr = qrcode.QRCode(
+            version=1,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=8,
+            border=2,
+        )
+        qr.add_data(self.get_verification_url(base_url=base_url))
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="black", back_color="white")
+
+        buffer = io.BytesIO()
+        img.save(buffer, format="PNG")
+        filename = f"qr_{self.certificate_number}.png"
+        self.qr_code.save(filename, ContentFile(buffer.getvalue()), save=False)
+
+    def save(self, *args, **kwargs):
+        # Auto-map user & student_profile from registration
+        if self.registration_id:
+            if not self.user_id:
+                self.user = self.registration.user
+            if not self.student_id:
+                self.student = getattr(self.registration.user, "student_profile", None)
+
+        if not self.certificate_number:
+            year = timezone.now().year
+            short_uid = uuid.uuid4().hex[:6].upper()
+            self.certificate_number = f"CERT-INT-{year}-{short_uid}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.certificate_number} - {self.registration.user.full_name}"

@@ -74,7 +74,7 @@ class PaymentTransactionSerializer(serializers.ModelSerializer):
         source="verified_by.email", read_only=True, default=None
     )
     
-    as_invoice = serializers.SerializerMethodField()
+    has_invoice = serializers.SerializerMethodField()
     invoice_number = serializers.SerializerMethodField()
 
     class Meta:
@@ -97,15 +97,17 @@ class PaymentTransactionSerializer(serializers.ModelSerializer):
             "admin_remarks",
             "gateway_order_id",
             "gateway_payment_id",
+            "has_invoice",
+            "invoice_number",
             "created_at",
             "updated_at",
         ]
         
-        def get_has_invoice(self, obj):
-            return hasattr(obj, "invoice")
+    def get_has_invoice(self, obj):
+        return hasattr(obj, "invoice")
 
-        def get_invoice_number(self, obj):
-            return obj.invoice.invoice_number if hasattr(obj, "invoice") else None
+    def get_invoice_number(self, obj):
+        return obj.invoice.invoice_number if hasattr(obj, "invoice") else None
 
 
 class InvoiceConfigurationSerializer(serializers.ModelSerializer):

@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Internship Certificate Verification</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #f1f5f9; color: #0f172a; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { background: #ffffff; width: 100%; max-width: 460px; border-radius: 16px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08); overflow: hidden; border: 1px solid #e2e8f0; }
+    .header { background: #0f294a; color: #ffffff; padding: 22px 24px; text-align: center; }
+    .header h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.4px; }
+    .header p { font-size: 12px; color: #cbd5e1; margin-top: 4px; }
+    .body { padding: 24px; }
+    .badge { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; margin-bottom: 18px; }
+    .badge.valid { background: #dcfce7; color: #166534; }
+    .badge.revoked { background: #fef3c7; color: #92400e; }
+    .badge.invalid { background: #fee2e2; color: #991b1b; }
+    .center { text-align: center; }
+    .photo { width: 96px; height: 108px; object-fit: cover; border-radius: 10px; border: 2.5px solid #c59b27; margin: 0 auto 12px; display: block; background: #f8fafc; }
+    .student-name { font-size: 20px; font-weight: 700; color: #0f172a; }
+    .college { font-size: 13px; color: #64748b; margin-top: 2px; margin-bottom: 18px; }
+    .details { border-top: 1px solid #e2e8f0; padding-top: 14px; display: grid; gap: 10px; }
+    .row { display: flex; justify-content: space-between; gap: 12px; font-size: 13.5px; }
+    .label { color: #64748b; font-weight: 500; }
+    .value { color: #0f172a; font-weight: 600; text-align: right; }
+    .btn { display: block; width: 100%; text-align: center; background: #0f294a; color: #ffffff; text-decoration: none; padding: 12px; border-radius: 10px; font-weight: 600; font-size: 14px; margin-top: 20px; }
+    .state-box { text-align: center; padding: 16px 8px; }
+    .state-icon { font-size: 42px; margin-bottom: 10px; }
+    .state-title { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+    .state-desc { font-size: 14px; color: #475569; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <h1>SKM TECH ACADEMY & RESEARCH LABS</h1>
+      <p>Official Internship Credential Verification</p>
+    </div>
+
+    <div class="body">
+      {% if status == "valid" %}
+        <div class="center">
+          <span class="badge valid">✓ Verified Authentic Certificate</span>
+          {% if data.student_photo %}
+            <img src="{{ data.student_photo }}" alt="{{ data.student_name }}" class="photo" />
+          {% endif %}
+          <div class="student-name">{{ data.student_name }}</div>
+          {% if data.college_name %}
+            <div class="college">{{ data.college_name }}</div>
+          {% endif %}
+        </div>
+
+        <div class="details">
+          <div class="row">
+            <span class="label">Certificate No</span>
+            <span class="value">{{ data.certificate_number }}</span>
+          </div>
+          <div class="row">
+            <span class="label">Application ID</span>
+            <span class="value">{{ data.application_number }}</span>
+          </div>
+          <div class="row">
+            <span class="label">Domain / Program</span>
+            <span class="value">{{ data.program_title }}</span>
+          </div>
+          <div class="row">
+            <span class="label">Duration</span>
+            <span class="value">{{ data.duration_days }} Days</span>
+          </div>
+          {% if data.mentor_name %}
+          <div class="row">
+            <span class="label">Assigned Mentor</span>
+            <span class="value">{{ data.mentor_name }}</span>
+          </div>
+          {% endif %}
+          <div class="row">
+            <span class="label">Issued Date</span>
+            <span class="value">{{ data.issued_date }}</span>
+          </div>
+        </div>
+
+        {% if data.certificate_pdf %}
+          <a href="{{ data.certificate_pdf }}" target="_blank" class="btn">Download Official PDF Certificate</a>
+        {% endif %}
+
+      {% elif status == "revoked" %}
+        <div class="state-box">
+          <div class="badge revoked">⚠ Certificate Revoked</div>
+          <div class="state-title">Credential No Longer Valid</div>
+          <p class="state-desc">
+            Certificate <strong>{{ certificate_number }}</strong> issued to <strong>{{ student_name }}</strong> has been revoked by the issuing authority and is no longer valid.
+          </p>
+        </div>
+
+      {% else %}
+        <div class="state-box">
+          <div class="badge invalid">✕ Verification Failed</div>
+          <div class="state-title">Invalid or Unrecognized Certificate</div>
+          <p class="state-desc">
+            We could not verify this QR code. The certificate link may be altered, incomplete, or does not exist in our records.
+          </p>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</body>
+</html>

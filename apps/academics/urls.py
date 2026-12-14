@@ -13,4 +13,7 @@ urlpatterns = [
     path("intern-program/", InternshipProgramView.as_view(), name="internship-programs"),
     path("intern-reg/", InternshipRegistrationView.as_view(), name="internship-registrations"),
     path("internship-attendance/", InternshipAttendanceView.as_view(), name="internship-attendance"),
+    path("internship-certificates/", InternshipCertificateView.as_view(), name="internship-certificates"),
+    path("verify-certificate/<uuid:token>/", VerifyInternshipCertificateView.as_view(), name="verify-internship-certificate"),
+
 ]

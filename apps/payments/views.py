@@ -33,7 +33,7 @@ class PaymentSettingView(APIView):
         method_map = {
             "GET": [AllowAny()],
             # "POST": [IsAuthenticated(), HasModulePermission.for_module("Orders", "is_upload")],
-            "PUT": [IsAuthenticated(), HasModulePermission.for_module("Orders", "is_update")],
+            "PUT": [IsAuthenticated(), HasModulePermission.for_module("Orders", "is_update")()],
         }
         return method_map.get(self.request.method, [IsAuthenticated()])
 

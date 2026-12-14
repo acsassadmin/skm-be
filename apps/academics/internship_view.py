@@ -5,9 +5,12 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 from django.db.models import  Q 
+from django.shortcuts import render
+import os
 
 from .models import *
 from .serializers import *
+from apps.academics.services.certificates_service import build_internship_certificate_pdf
 from utils.responses import success_response, error_response
 from utils.filters import apply_search_and_filters
 from utils.pagination import StandardPagination
@@ -535,4 +538,250 @@ class InternshipAttendanceView(APIView):
             if is_many
             else InternshipAttendanceSerializer(updated_records[0]).data,
             message="Attendance marked successfully.",
+        )
+
+
+class InternshipCertificateView(APIView):
+    """Issue and retrieve internship certificates (POST for Admin, GET for Student/Admin)."""
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+
+    @auto_schema(
+        summary="Get internship certificates (filtered by ?registration=, ?student=, ?user=, or ?certificate_number=)",
+        params={
+            "registration": int,
+            "student": int,
+            "user": int,
+            "certificate_number": str,
+        },
+        response=InternshipCertificateSerializer,
+        many=True,
+    )
+    def get(self, request):
+        qs = InternshipCertificate.objects.select_related(
+            "user",
+            "student",
+            "registration__user",
+            "registration__program",
+            "registration__assigned_mentor",
+        ).all()
+
+        # Non-admin users can only view their own non-revoked certificates
+        if not is_admin_user(request.user):
+            qs = qs.filter(user=request.user, is_revoked=False)
+        else:
+            # Admin-only filters by student profile ID or user ID
+            student_id = request.query_params.get("student")
+            if student_id:
+                qs = qs.filter(student_id=student_id)
+
+            user_id = request.query_params.get("user")
+            if user_id:
+                qs = qs.filter(user_id=user_id)
+
+        cert_number = request.query_params.get("certificate_number")
+        if cert_number:
+            cert = qs.filter(certificate_number__iexact=cert_number.strip()).first()
+            if not cert:
+                return error_response(
+                    message="Certificate not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=InternshipCertificateSerializer(
+                    cert, context={"request": request}
+                ).data,
+                message="Certificate retrieved successfully.",
+            )
+
+        reg_id = request.query_params.get("registration")
+        if reg_id:
+            cert = qs.filter(registration_id=reg_id).first()
+            if not cert:
+                return error_response(
+                    message="Certificate not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=InternshipCertificateSerializer(
+                    cert, context={"request": request}
+                ).data,
+                message="Certificate retrieved successfully.",
+            )
+
+        serializer = InternshipCertificateSerializer(
+            qs, many=True, context={"request": request}
+        )
+        return success_response(
+            data=serializer.data,
+            message="Certificates retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Issue or regenerate an internship certificate with QR & student photo (Admin)",
+        request=InternshipCertificateSerializer,
+        response=InternshipCertificateSerializer,
+    )
+    def post(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        reg_id = request.data.get("registration")
+        if not reg_id:
+            return error_response(
+                errors={"registration": "Registration ID is required."},
+                message="Validation failed.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        registration = (
+            InternshipRegistration.objects.select_related(
+                "user", "user__student_profile", "program", "assigned_mentor"
+            )
+            .filter(id=reg_id)
+            .first()
+        )
+
+        if not registration:
+            return error_response(
+                message="Internship registration not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        if registration.status != InternshipRegistration.ApplicationStatus.COMPLETED:
+            return error_response(
+                errors={"status": "Internship must be marked COMPLETED before issuing a certificate."},
+                message="Certificate cannot be generated.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Require student photo on User before issuing certificate
+        user = registration.user
+        has_valid_photo = bool(
+            user.photo
+            and hasattr(user.photo, "path")
+            and os.path.exists(user.photo.path)
+        )
+        if not has_valid_photo:
+            return error_response(
+                errors={
+                    "student_photo": f"Student '{user.full_name}' must upload a profile photo before a certificate can be generated."
+                },
+                message="Student photo is required to generate certificate.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        student_profile = getattr(user, "student_profile", None)
+        cert, created = InternshipCertificate.objects.get_or_create(
+            registration=registration,
+            defaults={
+                "user": user,
+                "student": student_profile,
+                "issued_by": request.user,
+                "remarks": request.data.get("remarks", ""),
+            },
+        )
+
+        # Ensure user/student mapping stays synced even if certificate existed previously
+        if not created:
+            cert.user = user
+            cert.student = student_profile
+            if "remarks" in request.data:
+                cert.remarks = request.data.get("remarks", "")
+
+        base_url = request.build_absolute_uri("/").rstrip("/")
+        build_internship_certificate_pdf(cert, base_url=base_url)
+
+        return success_response(
+            data=InternshipCertificateSerializer(
+                cert, context={"request": request}
+            ).data,
+            message="Internship certificate generated successfully.",
+            status_code=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+class VerifyInternshipCertificateView(APIView):
+    """Public QR verification endpoint (renders HTML card on mobile/browser, or JSON for API clients)."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get_authenticators(self):
+        return []
+
+    def get_permissions(self):
+        return [AllowAny()]
+
+    def _wants_json(self, request):
+        accept = request.headers.get("Accept", "")
+        return (
+            request.query_params.get("format") == "json"
+            or ("application/json" in accept and "text/html" not in accept)
+        )
+
+    def get(self, request, token):
+        cert = (
+            InternshipCertificate.objects.select_related(
+                "user",
+                "student",
+                "registration__user",
+                "registration__user__student_profile",
+                "registration__program",
+                "registration__assigned_mentor",
+            )
+            .filter(verification_token=token)
+            .first()
+        )
+
+        # Case 1: Invalid / Unknown Token
+        if not cert:
+            if self._wants_json(request):
+                return error_response(
+                    message="Invalid certificate QR code.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return render(
+                request,
+                "academics/verify_certificate.html",
+                {"status": "invalid"},
+                status=404,
+            )
+
+        # Case 2: Revoked Certificate
+        if cert.is_revoked:
+            if self._wants_json(request):
+                return error_response(
+                    message="This certificate has been revoked.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+            return render(
+                request,
+                "academics/verify_certificate.html",
+                {
+                    "status": "revoked",
+                    "certificate_number": cert.certificate_number,
+                    "student_name": cert.user.full_name,
+                },
+                status=400,
+            )
+
+        # Case 3: Valid Certificate
+        data = InternshipCertificateSerializer(cert, context={"request": request}).data
+        data["is_valid"] = True
+
+        if self._wants_json(request):
+            return success_response(
+                data=data,
+                message="Certificate verified successfully.",
+            )
+
+        return render(
+            request,
+            "verify_certificate.html",
+            {"status": "valid", "data": data},
+            status=200,
         )
