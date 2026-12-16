@@ -25,6 +25,11 @@
     .label { color: #64748b; font-weight: 500; }
     .value { color: #0f172a; font-weight: 600; text-align: right; }
     .btn { display: block; width: 100%; text-align: center; background: #0f294a; color: #ffffff; text-decoration: none; padding: 12px; border-radius: 10px; font-weight: 600; font-size: 14px; margin-top: 20px; }
+    /* <-- Added styles for Activity Video section --> */
+    .btn-secondary { display: block; width: 100%; text-align: center; background: #f8fafc; color: #0f294a; border: 1.5px solid #0f294a; text-decoration: none; padding: 11px; border-radius: 10px; font-weight: 600; font-size: 14px; margin-top: 12px; }
+    .video-section { margin-top: 18px; border-top: 1px solid #e2e8f0; padding-top: 16px; }
+    .video-title { font-size: 13px; font-weight: 600; color: #475569; margin-bottom: 8px; }
+    .video-player { width: 100%; border-radius: 10px; border: 1px solid #e2e8f0; background: #000000; max-height: 240px; }
     .state-box { text-align: center; padding: 16px 8px; }
     .state-icon { font-size: 42px; margin-bottom: 10px; }
     .state-title { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
@@ -82,6 +87,21 @@
 
         {% if data.certificate_pdf %}
           <a href="{{ data.certificate_pdf }}" target="_blank" class="btn">Download Official PDF Certificate</a>
+        {% endif %}
+
+        <!-- <-- Added: Render uploaded video player OR external video link -->
+        {% if data.activity_video_file %}
+          <div class="video-section">
+            <div class="video-title">Internship Activity Video</div>
+            <video controls preload="metadata" class="video-player">
+              <source src="{{ data.activity_video_file }}" />
+              Your browser does not support the video tag.
+            </video>
+          </div>
+        {% elif data.activity_video_url %}
+          <a href="{{ data.activity_video_url }}" target="_blank" rel="noopener noreferrer" class="btn-secondary">
+            ▶ Watch Internship Activity Video
+          </a>
         {% endif %}
 
       {% elif status == "revoked" %}

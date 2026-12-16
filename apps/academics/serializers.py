@@ -765,11 +765,61 @@ class InternshipCertificateSerializer(serializers.ModelSerializer):
             "issued_date",
             "qr_code",
             "certificate_pdf",
+            "activity_video_url",      
+            "activity_video_file", 
             "is_revoked",
             "remarks",
             "created_at",
         ]
-        read_only_fields = fields
+        
+        read_only_fields = [
+            "id",
+            "application_number",
+            "user_id",
+            "student_id",
+            "student_name",
+            "student_email",
+            "student_photo",
+            "college_name",
+            "certificate_number",
+            "verification_token",
+            "verification_url",
+            "program_title",
+            "duration_days",
+            "mentor_name",
+            "issued_date",
+            "qr_code",
+            "certificate_pdf",
+            "created_at",
+        ]
+    
+    def validate_activity_video_file(self, value):
+        if value:
+            allowed_extensions = [".mp4", ".mov", ".avi", ".mkv", ".webm"]
+            if not any(value.name.lower().endswith(ext) for ext in allowed_extensions):
+                raise serializers.ValidationError(
+                    "Unsupported video format. Allowed formats: MP4, MOV, AVI, MKV, WEBM."
+                )
+        return value
+
+    def validate(self, attrs):
+        video_url = attrs.get("activity_video_url")
+        video_file = attrs.get("activity_video_file")
+
+        if video_url and video_file:
+            raise serializers.ValidationError(
+                "Please provide either an activity video URL or upload a video file, not both."
+            )
+        return attrs
+
+    def update(self, instance, validated_data):
+        # Clear the opposite field if admin switches between file upload and URL
+        if validated_data.get("activity_video_file"):
+            instance.activity_video_url = ""
+        elif validated_data.get("activity_video_url"):
+            instance.activity_video_file = None
+
+        return super().update(instance, validated_data)
 
     def get_program_title(self, obj):
         return (

@@ -619,7 +619,7 @@ class InternshipCertificateView(APIView):
         )
 
     @auto_schema(
-        summary="Issue or regenerate an internship certificate with QR & student photo (Admin)",
+        summary="Issue or regenerate an internship certificate with QR, student photo & activity video (Admin)",
         request=InternshipCertificateSerializer,
         response=InternshipCertificateSerializer,
     )
@@ -675,23 +675,39 @@ class InternshipCertificateView(APIView):
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
 
-        student_profile = getattr(user, "student_profile", None)
-        cert, created = InternshipCertificate.objects.get_or_create(
-            registration=registration,
-            defaults={
-                "user": user,
-                "student": student_profile,
-                "issued_by": request.user,
-                "remarks": request.data.get("remarks", ""),
-            },
-        )
+        # <-- Added: Validate video file / URL and remarks BEFORE creating/updating the record
+        existing_cert = InternshipCertificate.objects.filter(
+            registration=registration
+        ).first()
 
-        # Ensure user/student mapping stays synced even if certificate existed previously
-        if not created:
-            cert.user = user
-            cert.student = student_profile
-            if "remarks" in request.data:
-                cert.remarks = request.data.get("remarks", "")
+        serializer = InternshipCertificateSerializer(
+            instance=existing_cert,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+        if not serializer.is_valid():
+            return error_response(
+                errors=serializer.errors,
+                message="Validation failed.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        student_profile = getattr(user, "student_profile", None)
+        created = existing_cert is None
+
+        if created:
+            cert = serializer.save(
+                registration=registration,
+                user=user,
+                student=student_profile,
+                issued_by=request.user,
+            )
+        else:
+            cert = serializer.save(
+                user=user,
+                student=student_profile,
+            )
 
         base_url = request.build_absolute_uri("/").rstrip("/")
         build_internship_certificate_pdf(cert, base_url=base_url)
@@ -703,6 +719,7 @@ class InternshipCertificateView(APIView):
             message="Internship certificate generated successfully.",
             status_code=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
 
 class VerifyInternshipCertificateView(APIView):
     """Public QR verification endpoint (renders HTML card on mobile/browser, or JSON for API clients)."""
@@ -773,6 +790,11 @@ class VerifyInternshipCertificateView(APIView):
         data = InternshipCertificateSerializer(cert, context={"request": request}).data
         data["is_valid"] = True
 
+         # <-- Added: Resolve single video link (uploaded file takes priority over external URL)
+        data["resolved_activity_video"] = (
+            data.get("activity_video_file") or data.get("activity_video_url") or None
+        )
+        
         if self._wants_json(request):
             return success_response(
                 data=data,

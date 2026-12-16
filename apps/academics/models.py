@@ -760,6 +760,11 @@ class InternshipCertificate(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    
+    activity_video_url = models.URLField(blank=True)
+    activity_video_file = models.FileField( 
+        upload_to="internships/certificates/videos/", blank=True, null=True
+    )
 
     class Meta:
         ordering = ["-issued_date", "-created_at"]
