@@ -1,12 +1,18 @@
-from django.shortcuts import render
 from rest_framework.views import APIView
+from rest_framework.permissions import AllowAny, IsAdminUser
+from utils.email_service import send_announcement_in_background
 from utils.responses import success_response,error_response
 from rest_framework import status
-from .models import Contact, Enquiry
-from .serializers import ContactSerializer, EnquirySerializer
+from .models import Contact, Enquiry, Announcement
+from .serializers import ContactSerializer, EnquirySerializer, AnnouncementSerializer
 # from utils import success_response, error_response
 from utils.responses import success_response, error_response
 from utils.filters import apply_search_and_filters
+import threading
+from django.contrib.auth import get_user_model
+
+
+User = get_user_model()
 
 
 class HealthApiView(APIView):
@@ -118,7 +124,7 @@ class ContactAPIView(APIView):
 
 
 class EnquiryAPIView(APIView):
-    from rest_framework.permissions import AllowAny, IsAdminUser
+    
 
     def get(self, request, *args, **kwargs):
         enquiry_id = request.query_params.get('id')
@@ -217,5 +223,154 @@ class EnquiryAPIView(APIView):
         enquiry.delete()
         return success_response(
             message="Enquiry deleted successfully.",
+            status_code=status.HTTP_200_OK
+        )
+
+
+
+
+class AnnouncementAPIView(APIView):
+    def get_permissions(self):
+        return [IsAdminUser()]
+
+    def get(self, request, *args, **kwargs):
+        announcement_id = request.query_params.get('id')
+
+        if announcement_id:
+            try:
+                announcement = Announcement.objects.get(pk=announcement_id)
+            except (Announcement.DoesNotExist, ValueError):
+                return error_response(
+                    message="Announcement not found.",
+                    status_code=status.HTTP_404_NOT_FOUND
+                )
+            serializer = AnnouncementSerializer(announcement)
+            return success_response(
+                data=serializer.data,
+                message="Announcement retrieved successfully."
+            )
+
+        announcements = Announcement.objects.all().order_by('-created_at')
+        announcements = apply_search_and_filters(
+            queryset=announcements,
+            request=request,
+            search_fields=('subject', 'title', 'announcement')
+        )
+        serializer = AnnouncementSerializer(announcements, many=True)
+        return success_response(
+            data=serializer.data,
+            message="Announcements retrieved successfully."
+        )
+
+    def post(self, request, *args, **kwargs):
+        serializer = AnnouncementSerializer(data=request.data)
+        if serializer.is_valid():
+            send_to_all = serializer.validated_data.pop('send_to_all', False)
+            role_ids = serializer.validated_data.pop('role_ids', [])
+            manual_recipients = serializer.validated_data.get('recipients', [])
+
+            # Base queryset: active users with non-empty emails
+            users_qs = User.objects.filter(is_active=True).exclude(email__isnull=True).exclude(email__exact='')
+
+            if send_to_all:
+                recipient_emails = list(users_qs.values_list('email', flat=True).distinct())
+            elif role_ids:
+                # Adjust 'role_id__in' if your User model uses a ManyToMany 'roles' field (e.g. roles__id__in)
+                recipient_emails = list(
+                    users_qs.filter(role_id__in=role_ids).values_list('email', flat=True).distinct()
+                )
+            else:
+                recipient_emails = manual_recipients
+
+            if not recipient_emails:
+                return error_response(
+                    message="No active users with valid email addresses found for the selected criteria.",
+                    status_code=status.HTTP_400_BAD_REQUEST
+                )
+
+            instance = serializer.save(recipients=recipient_emails)
+
+            context = {
+                "subject": instance.subject,
+                "preheader": request.data.get("preheader", instance.title),
+                "company_name": request.data.get("company_name", "Platform"),
+                "badge_text": instance.badge_text,
+                "date_label": request.data.get("date_label", "Official Update"),
+                "title": instance.title,
+                "announcement": instance.announcement,
+                "highlights_title": request.data.get("highlights_title", "What's New"),
+                "highlights": request.data.get("highlights", []),
+                "action_url": instance.action_url,
+                "action_text": request.data.get("action_text", "Learn More"),
+                "sender_name": request.data.get("sender_name"),
+                "sender_role": request.data.get("sender_role"),
+            }
+
+            thread = threading.Thread(
+                target=send_announcement_in_background,
+                args=(instance.recipients, instance.subject, context),
+            )
+            thread.start()
+
+            return success_response(
+                data=AnnouncementSerializer(instance).data,
+                message=f"Announcement created and emails are being sent to {len(recipient_emails)} users.",
+                status_code=status.HTTP_201_CREATED
+            )
+        return error_response(
+            errors=serializer.errors,
+            message="Please correct the errors below.",
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+
+    def put(self, request, *args, **kwargs):
+        announcement_id = request.query_params.get('id')
+
+        if not announcement_id:
+            return error_response(
+                message="Query parameter 'id' is required for update.",
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+        try:
+            announcement = Announcement.objects.get(pk=announcement_id)
+        except (Announcement.DoesNotExist, ValueError):
+            return error_response(
+                message="Announcement not found.",
+                status_code=status.HTTP_404_NOT_FOUND
+            )
+
+        serializer = AnnouncementSerializer(announcement, data=request.data, partial=True)
+        if serializer.is_valid():
+            serializer.save()
+            return success_response(
+                data=serializer.data,
+                message="Announcement updated successfully.",
+                status_code=status.HTTP_200_OK
+            )
+        return error_response(
+            errors=serializer.errors,
+            message="Please correct the errors below.",
+            status_code=status.HTTP_400_BAD_REQUEST
+        )
+
+    def delete(self, request, *args, **kwargs):
+        announcement_id = request.query_params.get('id')
+
+        if not announcement_id:
+            return error_response(
+                message="Query parameter 'id' is required for deletion.",
+                status_code=status.HTTP_400_BAD_REQUEST
+            )
+        try:
+            announcement = Announcement.objects.get(pk=announcement_id)
+        except (Announcement.DoesNotExist, ValueError):
+            return error_response(
+                message="Announcement not found.",
+                status_code=status.HTTP_404_NOT_FOUND
+            )
+
+        announcement.delete()
+        return success_response(
+            message="Announcement deleted successfully.",
             status_code=status.HTTP_200_OK
         )

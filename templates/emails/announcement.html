@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
+  <title>{{ subject }}</title>
+  <!--[if mso]>
+  <noscript>
+    <xml>
+      <o:OfficeDocumentSettings>
+        <o:PixelsPerInch>96</o:PixelsPerInch>
+      </o:OfficeDocumentSettings>
+    </xml>
+  </noscript>
+  <![endif]-->
+</head>
+<body style="margin: 0; padding: 0; background-color: #f4f4f2; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; -webkit-font-smoothing: antialiased;">
+
+  <!-- Inbox Preview Text -->
+  <div style="display: none; max-height: 0; overflow: hidden; mso-hide: all;">
+    {{ preheader|default:title }} &nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
+  </div>
+
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color: #f4f4f2; padding: 36px 16px;">
+    <tr>
+      <td align="center">
+
+        <!-- Main Email Container -->
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="max-width: 600px; width: 100%; background-color: #ffffff; border: 1px solid #e5e7eb; border-radius: 6px; overflow: hidden;">
+
+          <!-- Top Accent Line -->
+          <tr>
+            <td height="4" style="background-color: #111827; font-size: 0; line-height: 0;">&nbsp;</td>
+          </tr>
+
+          <!-- Header Bar -->
+          <tr>
+            <td style="padding: 28px 40px 20px 40px; border-bottom: 1px solid #f3f4f6;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td align="left" valign="middle">
+                    {% if logo_url %}
+                      <img src="{{ logo_url }}" alt="{{ company_name }}" height="30" style="display: block; border: 0; height: 30px; width: auto;">
+                    {% else %}
+                      <span style="font-size: 16px; font-weight: 700; letter-spacing: 0.4px; color: #111827; text-transform: uppercase;">
+                        {{ company_name|default:"Company Name" }}
+                      </span>
+                    {% endif %}
+                  </td>
+                  <td align="right" valign="middle" style="font-size: 12px; color: #6b7280;">
+                    {{ date_label|default:"Announcement" }}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Optional Banner Image -->
+          {% if banner_url %}
+          <tr>
+            <td style="padding: 0;">
+              <img src="{{ banner_url }}" alt="{{ title }}" width="600" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0;">
+            </td>
+          </tr>
+          {% endif %}
+
+          <!-- Main Body -->
+          <tr>
+            <td style="padding: 36px 40px 28px 40px;">
+
+              {% if badge_text %}
+              <p style="margin: 0 0 10px 0; font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #4b5563;">
+                {{ badge_text }}
+              </p>
+              {% endif %}
+
+              <!-- Headline -->
+              <h1 style="margin: 0 0 22px 0; font-size: 24px; font-weight: 700; line-height: 1.3; color: #111827;">
+                {{ title }}
+              </h1>
+
+              <!-- Greeting -->
+              <p style="margin: 0 0 16px 0; font-size: 15px; line-height: 1.65; color: #374151;">
+                {% if user %}
+                  Dear {{ user.first_name|default:user.username|default:"Member" }},
+                {% else %}
+                  Hello,
+                {% endif %}
+              </p>
+
+              <!-- Message Body -->
+              <div style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.7; color: #374151;">
+                {{ announcement|linebreaks }}
+              </div>
+
+              <!-- Optional Key Points Section -->
+              {% if highlights %}
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin: 24px 0; background-color: #f9fafb; border: 1px solid #e5e7eb; border-radius: 4px;">
+                <tr>
+                  <td style="padding: 20px 24px;">
+                    <p style="margin: 0 0 12px 0; font-size: 13px; font-weight: 700; color: #111827;">
+                      {{ highlights_title|default:"Key Details" }}
+                    </p>
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                      {% for item in highlights %}
+                      <tr>
+                        <td valign="top" width="16" style="padding: 3px 0; font-size: 14px; color: #111827;">&bull;</td>
+                        <td style="padding: 3px 0; font-size: 14px; line-height: 1.55; color: #374151;">{{ item }}</td>
+                      </tr>
+                      {% endfor %}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              {% endif %}
+
+              <!-- Primary Action Button -->
+              {% if action_url %}
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 28px 0 8px 0;">
+                <tr>
+                  <td align="center" style="background-color: #111827; border-radius: 4px;">
+                    <a href="{{ action_url }}" target="_blank" style="display: inline-block; padding: 12px 24px; font-size: 14px; font-weight: 600; color: #ffffff; text-decoration: none; border-radius: 4px;">
+                      {{ action_text|default:"View Details" }}
+                    </a>
+                  </td>
+                </tr>
+              </table>
+              {% endif %}
+
+            </td>
+          </tr>
+
+          <!-- Sign-Off -->
+          <tr>
+            <td style="padding: 0 40px 36px 40px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-top: 1px solid #f3f4f6; padding-top: 22px;">
+                <tr>
+                  <td style="font-size: 14px; line-height: 1.6; color: #4b5563;">
+                    Sincerely,<br>
+                    <strong style="color: #111827;">{{ sender_name|default:company_name|default:"The Team" }}</strong>
+                    {% if sender_role %}<br><span style="font-size: 13px; color: #6b7280;">{{ sender_role }}</span>{% endif %}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+        </table>
+
+        <!-- Footer -->
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="max-width: 600px; width: 100%; margin-top: 20px;">
+          <tr>
+            <td align="center" style="padding: 0 16px; font-size: 12px; line-height: 1.6; color: #6b7280;">
+              <p style="margin: 0 0 6px 0;">
+                &copy; {% now "Y" %} {{ company_name|default:"Company Name" }}. All rights reserved.
+              </p>
+              <p style="margin: 0;">
+                This is an official communication sent to registered recipients.
+                {% if unsubscribe_url %}
+                  <br><a href="{{ unsubscribe_url }}" style="color: #4b5563; text-decoration: underline;">Unsubscribe</a>
+                {% endif %}
+              </p>
+            </td>
+          </tr>
+        </table>
+
+      </td>
+    </tr>
+  </table>
+
+</body>
+</html>

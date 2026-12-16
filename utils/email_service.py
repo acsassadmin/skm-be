@@ -125,3 +125,18 @@ def send_account_activation_email(
             "login_url": url,
         },
     )
+    
+    
+def send_announcement_in_background(recipient_emails, subject, context):
+    html_content = render_to_string("emails/announcement.html", context)
+    text_content = strip_tags(html_content)
+
+    email = EmailMultiAlternatives(
+        subject=subject,
+        body=text_content,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=[settings.DEFAULT_FROM_EMAIL],
+        bcc=recipient_emails,
+    )
+    email.attach_alternative(html_content, "text/html")
+    email.send(fail_silently=False)

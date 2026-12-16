@@ -60,3 +60,17 @@ class Enquiry(models.Model):
 
     def __str__(self):
         return f"{self.subject} - {self.full_name}"
+
+
+class Announcement(models.Model):
+    subject = models.CharField(max_length=255)
+    title = models.CharField(max_length=255)
+    announcement = models.TextField()
+    recipients = models.JSONField(default=list)
+    badge_text = models.CharField(max_length=100, default="Announcement")
+    action_url = models.URLField(blank=True, null=True)
+    action_text = models.CharField(max_length=100, default="Learn More")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.title
