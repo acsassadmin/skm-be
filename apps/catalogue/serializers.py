@@ -28,7 +28,11 @@ class ProductVideoSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Provide either a video_url or a video_file.")
         return attrs
 
-
+class ProductTypeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProductType
+        fields = ["id", "name"]
+        read_only_fields = ["id"]
 class ProductSerializer(serializers.ModelSerializer):
     # Read-only nested media & computed RBAC price
     images = ProductImageSerializer(many=True, read_only=True)
@@ -42,6 +46,9 @@ class ProductSerializer(serializers.ModelSerializer):
         child=serializers.ImageField(),
         write_only=True,
         required=False,
+    )
+    product_type_name = serializers.CharField(
+        source="product_type.name", read_only=True, allow_null=True
     )
     uploaded_videos = serializers.ListField(
         child=serializers.FileField(),

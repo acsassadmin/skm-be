@@ -11,6 +11,7 @@ from utils.responses import error_response, success_response
 from utils.filters import *
 from .models import *
 from .serializers import *
+from django.db.models import ProtectedError
 #
 from .utils.warrantyhelper import *
 from .utils.reviews import *
@@ -128,7 +129,14 @@ class ProductView(APIView):
         return [IsAuthenticated()]
     @auto_schema(
         summary="Get products",
-        params={"id": int, "category": int, "featured": bool, "search": str, "page": int},
+        params={
+            "id": int,
+            "category": int,
+            "product_type": int,
+            "featured": bool,
+            "search": str,
+            "page": int,
+        },
         response=ProductSerializer,
         many=True,
     )
@@ -137,22 +145,35 @@ class ProductView(APIView):
         product_id = request.query_params.get("id")
         if product_id:
             product = (
-                Product.objects.select_related("category")
+                Product.objects.select_related("category", "product_type")
                 .prefetch_related("images", "videos")
                 .filter(id=product_id)
                 .first()
             )
             if not product:
-                return error_response(message="Product not found.", status_code=status.HTTP_404_NOT_FOUND)
-            return success_response(data=ProductSerializer(product, context={"request": request}).data)
+                return error_response(
+                    message="Product not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=ProductSerializer(product, context={"request": request}).data
+            )
 
-        queryset = Product.objects.select_related("category").prefetch_related("images", "videos").all()
+        queryset = (
+            Product.objects.select_related("category", "product_type")
+            .prefetch_related("images", "videos")
+            .all()
+        )
         if not is_admin_user(request.user):
             queryset = queryset.filter(is_active=True)
 
         category_id = request.query_params.get("category")
         if category_id:
             queryset = queryset.filter(category_id=category_id)
+
+        product_type_id = request.query_params.get("product_type")
+        if product_type_id:
+            queryset = queryset.filter(product_type_id=product_type_id)
 
         featured = request.query_params.get("featured")
         if featured and featured.lower() == "true":
@@ -243,7 +264,139 @@ class ProductView(APIView):
         CacheHook.bump_version(CacheKeys.PRODUCTS) #invalidate and update cache
         return success_response(message="Product deleted successfully.")
 
+class ProductTypeView(APIView):
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
 
+    @auto_schema(
+        summary="Get product types",
+        params={"id": int, "search": str},
+        response=ProductTypeSerializer,
+        many=True,
+    )
+    @CacheHook.cache_api_response(namespace=CacheKeys.PRODUCT_TYPES, timeout=CacheTTL.SHORT)
+    def get(self, request):
+        type_id = request.query_params.get("id")
+        if type_id:
+            product_type = ProductType.objects.filter(id=type_id).first()
+            if not product_type:
+                return error_response(
+                    message="Product type not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(data=ProductTypeSerializer(product_type).data)
+
+        queryset = ProductType.objects.all().order_by("name")
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(name__icontains=search)
+
+        serializer = ProductTypeSerializer(queryset, many=True)
+        return success_response(
+            data=serializer.data,
+            message="Product types retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Create product type",
+        request=ProductTypeSerializer,
+        response=ProductTypeSerializer,
+    )
+    def post(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = ProductTypeSerializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail, message="Product type validation failed."
+            )
+
+        product_type = serializer.save()
+        CacheHook.bump_version(CacheKeys.PRODUCT_TYPES)
+        CacheHook.bump_version(CacheKeys.PRODUCTS)
+        return success_response(
+            data=ProductTypeSerializer(product_type).data,
+            message="Product type created successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update product type",
+        params={"id": int},
+        request=ProductTypeSerializer,
+        response=ProductTypeSerializer,
+    )
+    def put(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        type_id = request.query_params.get("id")
+        product_type = ProductType.objects.filter(id=type_id).first()
+        if not product_type:
+            return error_response(
+                message="Product type not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = ProductTypeSerializer(
+            product_type, data=request.data, partial=True
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail, message="Product type update failed."
+            )
+
+        serializer.save()
+        CacheHook.bump_version(CacheKeys.PRODUCT_TYPES)
+        CacheHook.bump_version(CacheKeys.PRODUCTS)
+        return success_response(
+            data=serializer.data, message="Product type updated successfully."
+        )
+
+    @auto_schema(
+        summary="Delete product type",
+        params={"id": int},
+    )
+    def delete(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        type_id = request.query_params.get("id")
+        product_type = ProductType.objects.filter(id=type_id).first()
+        if not product_type:
+            return error_response(
+                message="Product type not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        try:
+            product_type.delete()
+        except ProtectedError:
+            return error_response(
+                message="Cannot delete product type because products are linked to it.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        CacheHook.bump_version(CacheKeys.PRODUCT_TYPES)
+        CacheHook.bump_version(CacheKeys.PRODUCTS)
+        return success_response(message="Product type deleted successfully.")
+    
 class ProductImageView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
@@ -970,3 +1123,7 @@ class MyReviewsView(APIView):
             serializer.data,
             message="Your reviews retrieved successfully",
         )
+        
+        
+        
+        

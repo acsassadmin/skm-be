@@ -32,9 +32,20 @@ class Category(models.Model):
     def __str__(self):
         return self.name
 
+class ProductType(models.Model):
+    name = models.CharField(max_length=500)  
 
+    def __str__(self):
+        return self.name
 class Product(models.Model):
     category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="products")
+    product_type = models.ForeignKey(
+        ProductType,
+        on_delete=models.PROTECT,
+        related_name="products",
+        null=True,
+        blank=True,
+    )
     name = models.CharField(max_length=200)
     slug = models.SlugField(max_length=220, unique=True, blank=True)
     sku = models.CharField(max_length=60, unique=True, db_index=True)
@@ -63,6 +74,7 @@ class Product(models.Model):
     decimal_places=2,
     default=Decimal("0.00"),
     )
+    view_count = models.PositiveBigIntegerField(default=0)
     review_count = models.PositiveIntegerField(default=0)
 
     is_featured = models.BooleanField(default=False)
@@ -72,6 +84,10 @@ class Product(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["is_active", "-view_count"]),
+            models.Index(fields=["is_active", "-average_rating", "-review_count"]),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.slug:

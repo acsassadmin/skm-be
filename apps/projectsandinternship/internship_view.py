@@ -10,7 +10,7 @@ import os
 
 from .models import *
 from .serializers import *
-from apps.academics.services.certificates_service import build_internship_certificate_pdf
+from apps.projectsandinternship.services.certificates_service import build_internship_certificate_pdf
 from utils.responses import success_response, error_response
 from utils.filters import apply_search_and_filters
 from utils.pagination import StandardPagination

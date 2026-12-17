@@ -9,6 +9,7 @@ class CacheTTL:
 class CacheKeys:
     # Version namespaces (used by @CacheHook.cache_api_response & signals)
     PRODUCTS = "products"
+    PRODUCT_TYPES = "products_types"
     CATEGORIES = "categories"
     PERMISSIONS = "permissions"
     ROLES = "roles"
