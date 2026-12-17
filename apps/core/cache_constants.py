@@ -17,3 +17,5 @@ class CacheKeys:
     LOW_STOCK_ALERTS = "low_stock_alerts"
     SALES_REPORTS = "sales_reports"
     PAYMENT_SETTINGS = "payment_settings"
+    COLLEGES = "colleges"
+    COLLEGE_MOUS = "college_mous"

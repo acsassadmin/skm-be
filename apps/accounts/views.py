@@ -14,7 +14,7 @@ from django.utils.http import urlsafe_base64_decode
 from utils.responses import *
 from utils.pagination import *
 from utils.filters import *
-
+from academics.models import *
 from .models import *
 from .serializers import *
 from accounts.services.otp_service import send_otp_notification
@@ -26,7 +26,9 @@ from utils.email_service import (
     send_password_reset_email
 )
 
-
+from django.http import HttpResponse
+from accounts.services.student_excel_service import *
+from utils.permissions import *
 class SendOTPView(APIView):
     
     permission_classes = [AllowAny]
@@ -948,3 +950,84 @@ class ResetPasswordAPIView(APIView):
             message="Your account password has been changed successfully. You may now log in.",
         )
         
+#student bulk upload
+class BulkStudentImportView(APIView):
+    MODULE_NAME = "College Partnerships"
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    @staticmethod
+    def _is_admin_user(user) -> bool:
+        if not user or not user.is_authenticated:
+            return False
+        return user.is_superuser or user.roles.filter(
+            code__in=["ADMIN", "SUPERUSER"],
+            is_active=True,
+        ).exists()
+
+    def get_permissions(self):
+        flag = "is_download" if self.request.method == "GET" else "is_upload"
+        return [IsAuthenticated(), HasModulePermission.for_module(self.MODULE_NAME, flag)()]
+
+    @auto_schema(
+        summary="Download sample Excel template for bulk student registration",
+    )
+    def get(self, request):
+        buffer = generate_student_import_template()
+        response = HttpResponse(
+            buffer.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = 'attachment; filename="SKM_Student_Bulk_Import_Template.xlsx"'
+        return response
+
+    @auto_schema(
+        summary="Bulk register STUDENT users & StudentProfiles from an Excel (.xlsx) file",
+        params={
+            "college_name": "Optional fallback college name (ignored for FACULTY SPOCs, who are locked to their linked college)",
+        },
+        files=["file*"],
+    )
+    def post(self, request):
+        forced_college_name = ""
+        if not self._is_admin_user(request.user):
+            linked_college = College.objects.filter(
+                faculty_user=request.user,
+                is_active=True,
+            ).first()
+            if not linked_college:
+                return error_response(
+                    message="Your account is not linked to any active partner college. Contact SKM Admin.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
+            forced_college_name = linked_college.name
+
+        excel_file = request.FILES.get("file")
+        if not excel_file:
+            return error_response(message="Please upload an Excel (.xlsx) file under the 'file' key.")
+
+        if not excel_file.name.lower().endswith(".xlsx"):
+            return error_response(message="Invalid file format. Only .xlsx files are supported.")
+
+        default_college_name = (
+            request.data.get("college_name")
+            or request.query_params.get("college_name")
+            or ""
+        ).strip()
+
+        try:
+            summary = import_students_from_excel(
+                excel_file,
+                default_college_name=default_college_name,
+                forced_college_name=forced_college_name,
+            )
+            return success_response(
+                data=summary,
+                message=(
+                    f"Bulk student import finished: {summary['created']} created, "
+                    f"{summary['updated']} updated, {summary['failed']} failed."
+                ),
+                status_code=status.HTTP_200_OK,
+            )
+        except ValueError as e:
+            return error_response(message=str(e))

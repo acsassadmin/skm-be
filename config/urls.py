@@ -20,6 +20,7 @@ urlpatterns = [
         path("api/payments/", include("payments.urls")),
         path("api/shipments/", include("shipments.urls")),
         path("api/student-works/",include("projectsandinternship.urls")),#projects and internship
+        path("api/academics/",include("academics.urls")),
     ]
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
