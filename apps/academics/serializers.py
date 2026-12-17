@@ -4,7 +4,7 @@ from django.db import transaction
 from rest_framework import serializers
 from accounts.models import Role, User
 from .models import College, CollegeMoU
-
+from utils.email_service import send_spoc_welcome_email
 ALLOWED_SCOPE_AREAS = {
     "FINAL_YEAR_PROJECTS",
     "INTERNSHIPS",
@@ -106,8 +106,17 @@ class CollegeSerializer(serializers.ModelSerializer):
             validated_data["faculty_user"] = spoc_user
 
         college = super().create(validated_data)
-        if generated_pw:
+        if generated_pw and college.faculty_user:
             college._generated_spoc_password = generated_pw
+            transaction.on_commit(
+                lambda: send_spoc_welcome_email(
+                    recipient_email=college.faculty_user.email,
+                    coordinator_name=college.coordinator_name,
+                    college_name=college.name,
+                    college_code=college.college_code,
+                    temporary_password=generated_pw,
+                )
+            )
         return college
 
     @transaction.atomic

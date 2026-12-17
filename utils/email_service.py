@@ -140,3 +140,27 @@ def send_announcement_in_background(recipient_emails, subject, context):
     )
     email.attach_alternative(html_content, "text/html")
     email.send(fail_silently=False)
+
+
+def send_spoc_welcome_email(
+    recipient_email: str,
+    coordinator_name: str,
+    college_name: str,
+    college_code: str,
+    temporary_password: str,
+    login_url: str = "",
+):
+    url = login_url or getattr(settings, "FRONTEND_URL", "http://localhost:5173/login")
+    send_template_email(
+        recipient=recipient_email,
+        subject=f"SKM Electronics - College SPOC Portal Access ({college_code})",
+        template_name="emails/spoc_welcome.html",
+        context={
+            "coordinator_name": coordinator_name,
+            "college_name": college_name,
+            "college_code": college_code,
+            "email": recipient_email,
+            "temporary_password": temporary_password,
+            "login_url": url,
+        },
+    )

@@ -232,8 +232,8 @@ class CollegeMoUView(APIView):
         )
 
         # Scope FACULTY SPOCs strictly to their own college's MoUs
-        if not _is_admin_user(request.user):
-            queryset = queryset.filter(college__faculty_user=request.user)
+        # if not _is_admin_user(request.user):
+        #     queryset = queryset.filter(college__faculty_user=request.user)
 
         mou_id = request.query_params.get("id")
         if mou_id:
