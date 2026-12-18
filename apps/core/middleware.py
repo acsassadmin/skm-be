@@ -34,12 +34,12 @@ class JWTMiddleware(MiddlewareMixin):
             '/api/core/contact/',
             '/api/core/enquiry/',
             '/api/catalogue/products/',
-            '/api/academics/intern-program/',
+            '/api/student-works/intern-program/',
             
         ]
         
         exempt_prefixes = (
-            "/api/academics/verify-certificate/",
+            "/api/student-works/verify-certificate/",
         )
             
         
