@@ -4,16 +4,22 @@ from core.cache_constants import CacheKeys, CacheTTL
 from core.cache_hooks import CacheHook
 from core.schema import auto_schema
 from django.db.models import Count, Q
+
+
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, AllowAny, IsAdminUser
 from rest_framework.views import APIView
+
+from core.cache_constants import CacheKeys,CacheTTL
+from core.cache_hooks import CacheHook
+from core.schema import auto_schema
 
 from utils.pagination import StandardPagination
 from utils.permissions import HasModulePermission
 from utils.responses import error_response, success_response
-
+from utils.filters import *
 from .models import *
 from .serializers import *
 
@@ -1152,6 +1158,252 @@ class GovtTrainingProgrammeView(APIView):
 
         programme.delete()
         CacheHook.bump_version(CacheKeys.GOVT_PROGRAMMES)
+
         return success_response(
             message="Government training programme deleted successfully."
         )
+
+
+class JournalPublicationAPIView(APIView):
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    def _get_visible_queryset(self, request):
+        user = request.user
+        if user.is_authenticated and user.is_staff:
+            return JournalPublication.objects.all()
+        if user.is_authenticated:
+            # Authenticated users see all APPROVED publications + their own submissions
+            return JournalPublication.objects.filter(
+                Q(status=JournalPublication.Status.APPROVED, is_active=True)
+                | Q(submitted_by=user)
+            )
+        # Unauthenticated visitors see only APPROVED & active publications
+        return JournalPublication.objects.filter(
+            status=JournalPublication.Status.APPROVED,
+            is_active=True,
+        )
+
+    def get(self, request, *args, **kwargs):
+        publication_id = request.query_params.get("id")
+        qs = self._get_visible_queryset(request)
+
+        if publication_id:
+            try:
+                publication = qs.get(pk=publication_id)
+            except (JournalPublication.DoesNotExist, ValueError):
+                return error_response(
+                    message="Journal publication not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            serializer = JournalPublicationSerializer(publication)
+            return success_response(
+                data=serializer.data,
+                message="Journal publication retrieved successfully.",
+            )
+
+        publications = apply_search_and_filters(
+            queryset=qs,
+            request=request,
+            search_fields=("title", "authors", "journal_name", "doi", "issn", "indexing"),
+        )
+        serializer = JournalPublicationSerializer(publications, many=True)
+        return success_response(
+            data=serializer.data,
+            message="Journal publications retrieved successfully.",
+        )
+
+    def post(self, request, *args, **kwargs):
+        # Check if admin has restricted this user from publishing
+        restriction = UserPublicationRestriction.objects.filter(
+            user=request.user,
+            is_restricted=True,
+        ).first()
+        if restriction and not request.user.is_staff:
+            msg = "You are restricted from submitting journal publications."
+            if restriction.reason:
+                msg += f" Reason: {restriction.reason}"
+            return error_response(
+                message=msg,
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = JournalPublicationSerializer(data=request.data)
+        if serializer.is_valid():
+            # Auto-approve if submitted by admin; otherwise set to PENDING
+            initial_status = (
+                JournalPublication.Status.APPROVED
+                if request.user.is_staff
+                else JournalPublication.Status.PENDING
+            )
+            serializer.save(
+                submitted_by=request.user,
+                status=initial_status,
+            )
+            message = (
+                "Journal publication published successfully."
+                if initial_status == JournalPublication.Status.APPROVED
+                else "Journal publication submitted and is pending admin approval."
+            )
+            return success_response(
+                data=serializer.data,
+                message=message,
+                status_code=status.HTTP_201_CREATED,
+            )
+        return error_response(
+            errors=serializer.errors,
+            message="Please correct the errors below.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def put(self, request, *args, **kwargs):
+        publication_id = request.query_params.get("id")
+        if not publication_id:
+            return error_response(
+                message="Query parameter 'id' is required for update.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            publication = JournalPublication.objects.get(pk=publication_id)
+        except (JournalPublication.DoesNotExist, ValueError):
+            return error_response(
+                message="Journal publication not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        # Only admin or the original owner can edit
+        if not request.user.is_staff and publication.submitted_by != request.user:
+            return error_response(
+                message="You do not have permission to edit this publication.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = JournalPublicationSerializer(publication, data=request.data, partial=True)
+        if serializer.is_valid():
+            # If a non-admin edits an already-approved/rejected post, reset to PENDING for re-review
+            if not request.user.is_staff:
+                serializer.save(status=JournalPublication.Status.PENDING)
+            else:
+                serializer.save()
+            return success_response(
+                data=serializer.data,
+                message="Journal publication updated successfully.",
+                status_code=status.HTTP_200_OK,
+            )
+        return error_response(
+            errors=serializer.errors,
+            message="Please correct the errors below.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def delete(self, request, *args, **kwargs):
+        publication_id = request.query_params.get("id")
+        if not publication_id:
+            return error_response(
+                message="Query parameter 'id' is required for deletion.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            publication = JournalPublication.objects.get(pk=publication_id)
+        except (JournalPublication.DoesNotExist, ValueError):
+            return error_response(
+                message="Journal publication not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        if not request.user.is_staff and publication.submitted_by != request.user:
+            return error_response(
+                message="You do not have permission to delete this publication.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        publication.delete()
+        return success_response(
+            message="Journal publication deleted successfully.",
+            status_code=status.HTTP_200_OK,
+        )
+
+
+class JournalPublicationApprovalAPIView(APIView):
+    """Admin endpoint to approve or reject a submitted publication."""
+    permission_classes = [IsAdminUser]
+
+    def put(self, request, *args, **kwargs):
+        publication_id = request.query_params.get("id")
+        if not publication_id:
+            return error_response(
+                message="Query parameter 'id' is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            publication = JournalPublication.objects.get(pk=publication_id)
+        except (JournalPublication.DoesNotExist, ValueError):
+            return error_response(
+                message="Journal publication not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = AdminJournalApprovalSerializer(data=request.data)
+        if serializer.is_valid():
+            publication.status = serializer.validated_data["status"]
+            publication.admin_remarks = serializer.validated_data.get("admin_remarks", "")
+            publication.reviewed_by = request.user
+            publication.reviewed_at = timezone.now()
+            publication.save()
+
+            return success_response(
+                data=JournalPublicationSerializer(publication).data,
+                message=f"Journal publication marked as {publication.status}.",
+                status_code=status.HTTP_200_OK,
+            )
+        return error_response(
+            errors=serializer.errors,
+            message="Invalid approval request.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+class UserPublicationRestrictionAPIView(APIView):
+    """Admin endpoint to restrict or unrestrict a specific user from publishing."""
+    permission_classes = [IsAdminUser]
+
+    def get(self, request, *args, **kwargs):
+        restrictions = UserPublicationRestriction.objects.select_related("user").all()
+        serializer = UserPublicationRestrictionSerializer(restrictions, many=True)
+        return success_response(
+            data=serializer.data,
+            message="User publication restrictions retrieved successfully.",
+        )
+
+    def post(self, request, *args, **kwargs):
+        user_id = request.data.get("user")
+        is_restricted = request.data.get("is_restricted", True)
+        reason = request.data.get("reason", "")
+
+        if not user_id:
+            return error_response(
+                message="'user' (user ID) is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        restriction, _ = UserPublicationRestriction.objects.update_or_create(
+            user_id=user_id,
+            defaults={
+                "is_restricted": bool(is_restricted),
+                "reason": reason,
+                "restricted_by": request.user,
+            },
+        )
+        serializer = UserPublicationRestrictionSerializer(restriction)
+        action_text = "restricted from" if restriction.is_restricted else "allowed to"
+        return success_response(
+            data=serializer.data,
+            message=f"User has been {action_text} publishing journals.",
+            status_code=status.HTTP_200_OK,
+        )
+

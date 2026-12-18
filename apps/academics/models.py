@@ -527,3 +527,79 @@ class GovtTrainingProgramme(models.Model):
 
     def __str__(self):
         return f"{self.programme_code} - {self.title}"
+
+    
+
+
+class JournalPublication(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending Approval"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="journal_publications",
+    )
+    title = models.CharField(max_length=500)
+    authors = models.CharField(max_length=500)
+    journal_name = models.CharField(max_length=255)
+    volume = models.CharField(max_length=50, blank=True, default="")
+    issue = models.CharField(max_length=50, blank=True, default="")
+    pages = models.CharField(max_length=50, blank=True, default="")
+    publication_date = models.DateField(null=True, blank=True)
+    doi = models.CharField(max_length=255, blank=True, default="")
+    issn = models.CharField(max_length=50, blank=True, default="")
+    publication_url = models.URLField(blank=True, default="")
+    abstract = models.TextField(blank=True, default="")
+    indexing = models.CharField(max_length=255, blank=True, default="")
+
+    # Approval workflow fields
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    admin_remarks = models.TextField(blank=True, default="")
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_journal_publications",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-publication_date", "-created_at"]
+
+    def __str__(self):
+        return f"{self.title} ({self.status})"
+
+
+class UserPublicationRestriction(models.Model):
+    """Tracks users blocked by admin from submitting journal publications."""
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="publication_restriction",
+    )
+    is_restricted = models.BooleanField(default=True)
+    reason = models.TextField(blank=True, default="")
+    restricted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="restricted_publication_users",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.user} - Restricted: {self.is_restricted}"

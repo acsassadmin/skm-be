@@ -7,6 +7,7 @@ urlpatterns = [
     path("mous/", CollegeMoUView.as_view(), name="college-mous"),
     # FDP and guest lecture
     path("events/", AcademicEventView.as_view(), name="academic-events"),
+
     path(
         "event-registrations/",
         AcademicEventRegistrationView.as_view(),
@@ -22,4 +23,8 @@ urlpatterns = [
         GovtTrainingProgrammeView.as_view(),
         name="govt-training-programmes",
     ),
+    path('journal-publications/', JournalPublicationAPIView.as_view(), name='journal-publications'),
+    path('journal-publications/approve/', JournalPublicationApprovalAPIView.as_view(), name='journal-publication-approve'),
+    path('journal-publications/restrict-user/', UserPublicationRestrictionAPIView.as_view(), name='journal-publication-restrict-user'),
+
 ]

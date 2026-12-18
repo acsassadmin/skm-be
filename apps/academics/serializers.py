@@ -8,7 +8,9 @@ from rest_framework import serializers
 
 from utils.email_service import send_spoc_welcome_email
 
+
 from .models import *
+
 
 ALLOWED_SCOPE_AREAS = {
     "FINAL_YEAR_PROJECTS",
@@ -18,7 +20,6 @@ ALLOWED_SCOPE_AREAS = {
     "WORKSHOPS",
     "LAB_SETUP",
 }
-
 ALLOWED_MOU_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".doc", ".docx"}
 MAX_MOU_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 
@@ -529,12 +530,12 @@ class CampusEventRequestSerializer(serializers.ModelSerializer):
 
     def validate_expected_participants(self, value):
         if value < 1:
+
             raise serializers.ValidationError(
                 "Expected participants must be at least 1."
             )
 
         return value
-
 
 class CampusEventRequestReviewSerializer(serializers.Serializer):
     """Used by Admin to approve, schedule, or reject a college's campus event request."""
@@ -549,3 +550,43 @@ class CampusEventRequestReviewSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
     )
+
+
+
+class JournalPublicationSerializer(serializers.ModelSerializer):
+    submitted_by_email = serializers.EmailField(source="submitted_by.email", read_only=True)
+    reviewed_by_email = serializers.EmailField(source="reviewed_by.email", read_only=True, default=None)
+
+    class Meta:
+        model = JournalPublication
+        fields = "__all__"
+        read_only_fields = [
+            "submitted_by",
+            "status",
+            "admin_remarks",
+            "reviewed_by",
+            "reviewed_at",
+            "created_at",
+            "updated_at",
+        ]
+
+
+class AdminJournalApprovalSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=[
+            JournalPublication.Status.APPROVED,
+            JournalPublication.Status.REJECTED,
+            JournalPublication.Status.PENDING,
+        ]
+    )
+    admin_remarks = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class UserPublicationRestrictionSerializer(serializers.ModelSerializer):
+    user_email = serializers.EmailField(source="user.email", read_only=True)
+
+    class Meta:
+        model = UserPublicationRestriction
+        fields = ["id", "user", "user_email", "is_restricted", "reason", "updated_at"]
+        read_only_fields = ["updated_at"]
+
