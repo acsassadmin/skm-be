@@ -1,4 +1,5 @@
 import datetime
+import uuid
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -119,3 +120,261 @@ class CollegeMoU(models.Model):
 
     def __str__(self):
         return f"{self.mou_number} ({self.college.name})"
+#FDP and guest lecture models
+
+class AcademicEvent(models.Model):
+    class EventType(models.TextChoices):
+        FDP = "FDP", "Faculty Development Program (FDP)"
+        GUEST_LECTURE = "GUEST_LECTURE", "Guest Lecture"
+        WORKSHOP = "WORKSHOP", "Technical Workshop"
+
+    class EventMode(models.TextChoices):
+        ONLINE = "ONLINE", "Online"
+        OFFLINE = "OFFLINE", "Offline / On-Campus"
+        HYBRID = "HYBRID", "Hybrid"
+
+    class EventStatus(models.TextChoices):
+        DRAFT = "DRAFT", "Draft"
+        UPCOMING = "UPCOMING", "Upcoming (Open for Registration)"
+        ONGOING = "ONGOING", "Ongoing"
+        COMPLETED = "COMPLETED", "Completed"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    event_code = models.CharField(max_length=50, unique=True, blank=True)
+    title = models.CharField(max_length=191, db_index=True)
+    event_type = models.CharField(
+        max_length=25,
+        choices=EventType.choices,
+        default=EventType.FDP,
+        db_index=True,
+    )
+    department = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    description = models.TextField(blank=True, default="")
+
+    # Resource Person / Speaker Details
+    speaker_name = models.CharField(max_length=150)
+    speaker_designation = models.CharField(max_length=150, blank=True, default="")
+    speaker_organization = models.CharField(max_length=150, default="SKM Electronics")
+
+    # Schedule & Venue
+    mode = models.CharField(
+        max_length=20,
+        choices=EventMode.choices,
+        default=EventMode.OFFLINE,
+        db_index=True,
+    )
+    venue_or_meeting_link = models.CharField(max_length=255, blank=True, default="")
+    start_datetime = models.DateTimeField(db_index=True)
+    end_datetime = models.DateTimeField()
+    registration_deadline = models.DateTimeField(null=True, blank=True)
+
+    # Capacity & Host College (optional if conducted at a partner college)
+    max_participants = models.PositiveIntegerField(default=100)
+    college = models.ForeignKey(
+        College,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="hosted_events",
+    )
+    banner_image = models.ImageField(
+        upload_to="academics/events/%Y/%m/",
+        null=True,
+        blank=True,
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=EventStatus.choices,
+        default=EventStatus.UPCOMING,
+        db_index=True,
+    )
+    is_active = models.BooleanField(default=True, db_index=True)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_academic_events",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "academics_event"
+        ordering = ["-start_datetime", "-created_at"]
+
+    def clean(self):
+        if self.start_datetime and self.end_datetime and self.end_datetime < self.start_datetime:
+            raise ValidationError({"end_datetime": "End date/time cannot be earlier than start date/time."})
+        if (
+            self.registration_deadline
+            and self.start_datetime
+            and self.registration_deadline > self.start_datetime
+        ):
+            raise ValidationError(
+                {"registration_deadline": "Registration deadline cannot be after the event start time."}
+            )
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+        if not self.event_code:
+            year = (self.start_datetime.year if self.start_datetime else datetime.date.today().year)
+            self.event_code = f"EVT-{year}-{self.pk:04d}"
+            super().save(update_fields=["event_code"])
+
+    def __str__(self):
+        return f"{self.event_code} - {self.title}"
+
+
+class AcademicEventRegistration(models.Model):
+    class ParticipantType(models.TextChoices):
+        FACULTY = "FACULTY", "Faculty / Professor"
+        STUDENT = "STUDENT", "Student"
+        INDUSTRY = "INDUSTRY", "Industry / Other"
+
+    class RegistrationStatus(models.TextChoices):
+        REGISTERED = "REGISTERED", "Registered"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    registration_code = models.CharField(max_length=50, unique=True, blank=True)
+    event = models.ForeignKey(
+        AcademicEvent,
+        on_delete=models.CASCADE,
+        related_name="registrations",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="event_registrations",
+    )
+
+    # Participant Snapshot (supports both logged-in users & direct external registration)
+    participant_name = models.CharField(max_length=150)
+    participant_email = models.EmailField(max_length=191, db_index=True)
+    participant_phone = models.CharField(max_length=20)
+    participant_type = models.CharField(
+        max_length=20,
+        choices=ParticipantType.choices,
+        default=ParticipantType.FACULTY,
+    )
+    college_name = models.CharField(max_length=191)
+    department = models.CharField(max_length=120, blank=True, default="")
+    designation_or_roll_no = models.CharField(max_length=100, blank=True, default="")
+
+    status = models.CharField(
+        max_length=20,
+        choices=RegistrationStatus.choices,
+        default=RegistrationStatus.REGISTERED,
+        db_index=True,
+    )
+
+    registered_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "academics_event_registration"
+        ordering = ["-registered_at"]
+        unique_together = ("event", "participant_email")
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if not self.registration_code:
+            year = datetime.date.today().year
+            self.registration_code = f"REG-{year}-{self.pk:04d}"
+            super().save(update_fields=["registration_code"])
+
+    def __str__(self):
+        return f"{self.registration_code} - {self.participant_name} ({self.event.event_code})"
+
+
+class CampusEventRequest(models.Model):
+    class TargetAudience(models.TextChoices):
+        FACULTY = "FACULTY", "Faculty Members"
+        STUDENTS = "STUDENTS", "Students"
+        BOTH = "BOTH", "Both Faculty & Students"
+
+    class RequestStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending Review"
+        APPROVED = "APPROVED", "Approved"
+        SCHEDULED = "SCHEDULED", "Scheduled"
+        REJECTED = "REJECTED", "Rejected"
+
+    request_code = models.CharField(max_length=50, unique=True, blank=True)
+    college = models.ForeignKey(
+        College,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="event_requests",
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_event_requests",
+    )
+
+    college_name = models.CharField(max_length=191)
+    contact_person_name = models.CharField(max_length=150)
+    contact_email = models.EmailField(max_length=191)
+    contact_phone = models.CharField(max_length=20)
+
+    event_type = models.CharField(
+        max_length=25,
+        choices=AcademicEvent.EventType.choices,
+        default=AcademicEvent.EventType.GUEST_LECTURE,
+    )
+    proposed_topic = models.CharField(max_length=191)
+    department = models.CharField(max_length=120, blank=True, default="")
+    target_audience = models.CharField(
+        max_length=20,
+        choices=TargetAudience.choices,
+        default=TargetAudience.STUDENTS,
+    )
+    expected_participants = models.PositiveIntegerField(default=50)
+    preferred_date = models.DateField()
+    mode = models.CharField(
+        max_length=20,
+        choices=AcademicEvent.EventMode.choices,
+        default=AcademicEvent.EventMode.OFFLINE,
+    )
+    remarks = models.TextField(blank=True, default="")
+
+    # Admin Review & Conversion
+    status = models.CharField(
+        max_length=20,
+        choices=RequestStatus.choices,
+        default=RequestStatus.PENDING,
+        db_index=True,
+    )
+    admin_remarks = models.TextField(blank=True, default="")
+    linked_event = models.OneToOneField(
+        AcademicEvent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="source_request",
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "academics_campus_event_request"
+        ordering = ["-created_at"]
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if not self.request_code:
+            year = datetime.date.today().year
+            self.request_code = f"REQ-{year}-{self.pk:04d}"
+            super().save(update_fields=["request_code"])
+
+    def __str__(self):
+        return f"{self.request_code} - {self.college_name} ({self.proposed_topic})"

@@ -19,3 +19,4 @@ class CacheKeys:
     PAYMENT_SETTINGS = "payment_settings"
     COLLEGES = "colleges"
     COLLEGE_MOUS = "college_mous"
+    ACADEMIC_EVENTS = "academic_events"

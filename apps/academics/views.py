@@ -4,18 +4,18 @@ from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated,AllowAny
 from rest_framework.views import APIView
 
 from utils.permissions import HasModulePermission
-from core.cache_constants import CacheKeys
+from core.cache_constants import CacheKeys,CacheTTL
 from core.cache_hooks import CacheHook
 from utils.pagination import StandardPagination
 from utils.responses import error_response, success_response
 from core.schema import auto_schema
 
-from .models import College, CollegeMoU
-from .serializers import CollegeMoUSerializer, CollegeSerializer
+from .models import *
+from .serializers import *
 
 
 MODULE_NAME = "College Partnerships"
@@ -382,3 +382,542 @@ class CollegeMoUView(APIView):
         return success_response(message="College MoU deleted successfully.")
 
 
+def _is_academic_admin(user):
+    """Helper to check if the authenticated user is a superuser or holds ADMIN/SUPERUSER role."""
+    if not user or not user.is_authenticated:
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    return user.roles.filter(code__in=["ADMIN", "SUPERUSER"], is_active=True).exists()
+
+
+
+class AcademicEventView(APIView):
+    """
+    GET    /api/academics/events/         -> Public/Shared paginated list (or ?id=<id> single detail)
+    POST   /api/academics/events/         -> Admin creates FDP / Guest Lecture / Workshop
+    PUT    /api/academics/events/?id=<id> -> Admin updates event
+    DELETE /api/academics/events/?id=<id> -> Admin deletes (or deactivates if registrations exist)
+    """
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        flag_map = {
+            "POST": "is_upload",
+            "PUT": "is_update",
+            "DELETE": "is_delete",
+        }
+        return [IsAuthenticated(), HasModulePermission.for_module("Academics", flag_map[self.request.method])(),]
+
+    @auto_schema(
+        summary="List or retrieve FDP, Guest Lectures, and Workshops",
+        params={
+            "id": "Filter by specific event ID",
+            "event_type": "Filter by FDP, GUEST_LECTURE, or WORKSHOP",
+            "mode": "Filter by ONLINE, OFFLINE, or HYBRID",
+            "status": "Filter by DRAFT, UPCOMING, ONGOING, COMPLETED, or CANCELLED",
+            "department": "Filter by department name (partial match)",
+            "college": "Filter by host college ID",
+            "search": "Search by title, event_code, speaker_name, or department",
+            "page": "Page number",
+            "size": "Page size",
+        },
+        response=AcademicEventSerializer,
+        many=True,
+    )
+    @CacheHook.cache_api_response(namespace=CacheKeys.ACADEMIC_EVENTS, timeout=CacheTTL.MEDIUM)
+    def get(self, request):
+        event_id = request.query_params.get("id")
+        is_admin = _is_academic_admin(request.user)
+
+        qs = (
+            AcademicEvent.objects.select_related("college", "created_by")
+            .annotate(
+                active_registrations_count=Count(
+                    "registrations",
+                    filter=~Q(registrations__status=AcademicEventRegistration.RegistrationStatus.CANCELLED),
+                )
+            )
+            .all()
+        )
+
+        # Public/non-admin users only see active, non-draft events
+        if not is_admin:
+            qs = qs.filter(is_active=True).exclude(status=AcademicEvent.EventStatus.DRAFT)
+
+        if event_id:
+            event = qs.filter(id=event_id).first()
+            if not event:
+                return error_response(
+                    message="Academic event not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=AcademicEventSerializer(event, context={"request": request}).data,
+                message="Academic event fetched successfully.",
+            )
+
+        # Query filters
+        event_type = request.query_params.get("event_type")
+        mode = request.query_params.get("mode")
+        event_status = request.query_params.get("status")
+        department = request.query_params.get("department")
+        college_id = request.query_params.get("college")
+        search = request.query_params.get("search")
+
+        if event_type:
+            qs = qs.filter(event_type=event_type.upper())
+        if mode:
+            qs = qs.filter(mode=mode.upper())
+        if event_status:
+            qs = qs.filter(status=event_status.upper())
+        if department:
+            qs = qs.filter(department__icontains=department.strip())
+        if college_id:
+            qs = qs.filter(college_id=college_id)
+        if search:
+            q = search.strip()
+            qs = qs.filter(
+                Q(title__icontains=q)
+                | Q(event_code__icontains=q)
+                | Q(speaker_name__icontains=q)
+                | Q(department__icontains=q)
+            )
+
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(qs, request)
+        serializer = AcademicEventSerializer(page, many=True, context={"request": request})
+        return paginator.get_paginated_response(
+            serializer.data,
+            message="Academic events fetched successfully.",
+        )
+
+    @auto_schema(
+        summary="Create a new FDP, Guest Lecture, or Workshop (Admin)",
+        request=AcademicEventSerializer,
+        response=AcademicEventSerializer,
+    )
+    def post(self, request):
+        serializer = AcademicEventSerializer(data=request.data, context={"request": request})
+        try:
+            serializer.is_valid(raise_exception=True)
+            event = serializer.save(created_by=request.user)
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+        CacheHook.bump_version(CacheKeys.ACADEMIC_EVENTS)
+        return success_response(
+            data=AcademicEventSerializer(event, context={"request": request}).data,
+            message="Academic event created successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update an existing FDP, Guest Lecture, or Workshop (Admin)",
+        params={"id*": "Academic event ID to update"},
+        request=AcademicEventSerializer,
+        response=AcademicEventSerializer,
+    )
+    def put(self, request):
+        event_id = request.query_params.get("id")
+        if not event_id:
+            return error_response(message="Query parameter 'id' is required.")
+
+        event = AcademicEvent.objects.filter(id=event_id).first()
+        if not event:
+            return error_response(
+                message="Academic event not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = AcademicEventSerializer(
+            event, data=request.data, partial=True, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+            updated_event = serializer.save()
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+        CacheHook.bump_version(CacheKeys.ACADEMIC_EVENTS)
+        return success_response(
+            data=AcademicEventSerializer(updated_event, context={"request": request}).data,
+            message="Academic event updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete or deactivate an Academic Event (Admin)",
+        params={"id*": "Academic event ID to delete"},
+    )
+    def delete(self, request):
+        event_id = request.query_params.get("id")
+        if not event_id:
+            return error_response(message="Query parameter 'id' is required.")
+
+        event = AcademicEvent.objects.filter(id=event_id).first()
+        if not event:
+            return error_response(
+                message="Academic event not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        # Preserve historical data if participants have already registered
+        if event.registrations.exists():
+            event.is_active = False
+            event.status = AcademicEvent.EventStatus.CANCELLED
+            event.save(update_fields=["is_active", "status", "updated_at"])
+            CacheHook.bump_version(CacheKeys.ACADEMIC_EVENTS)
+            return success_response(
+                message="Event has existing registrations; marked as Cancelled and deactivated."
+            )
+
+        event.delete()
+        CacheHook.bump_version(CacheKeys.ACADEMIC_EVENTS)
+        return success_response(message="Academic event deleted successfully.")
+    
+class AcademicEventRegistrationView(APIView):
+    """
+    GET    /api/academics/event-registrations/         -> Role-scoped list (Admin / SPOC / Own) or ?id=<id>
+    POST   /api/academics/event-registrations/         -> Register for an FDP / Guest Lecture (Public or Authenticated)
+    DELETE /api/academics/event-registrations/?id=<id> -> Cancel registration (Owner or Admin)
+    """
+    parser_classes = [JSONParser, FormParser]
+
+    def get_permissions(self):
+        if self.request.method == "POST":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    @auto_schema(
+        summary="List event registrations (Admin: all, SPOC: college students/faculty, User: own)",
+        params={
+            "id": "Filter by specific registration ID",
+            "event": "Filter by AcademicEvent ID",
+            "status": "Filter by REGISTERED or CANCELLED",
+            "participant_type": "Filter by FACULTY, STUDENT, or INDUSTRY",
+            "search": "Search by registration_code, participant_name, participant_email, or college_name",
+            "page": "Page number",
+            "size": "Page size",
+        },
+        response=AcademicEventRegistrationSerializer,
+        many=True,
+    )
+    def get(self, request):
+        reg_id = request.query_params.get("id")
+        user = request.user
+        is_admin = _is_academic_admin(user)
+
+        qs = AcademicEventRegistration.objects.select_related("event", "user").all()
+
+        if not is_admin:
+            managed_colleges = list(
+                user.managed_colleges.filter(is_active=True).values_list("name", flat=True)
+            )
+            if managed_colleges:
+                college_q = Q()
+                for c_name in managed_colleges:
+                    college_q |= Q(college_name__iexact=c_name)
+                qs = qs.filter(
+                    Q(user=user) | Q(participant_email__iexact=user.email) | college_q
+                )
+            else:
+                qs = qs.filter(Q(user=user) | Q(participant_email__iexact=user.email))
+
+        if reg_id:
+            registration = qs.filter(id=reg_id).first()
+            if not registration:
+                return error_response(
+                    message="Event registration not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=AcademicEventRegistrationSerializer(registration).data,
+                message="Event registration fetched successfully.",
+            )
+
+        event_id = request.query_params.get("event")
+        reg_status = request.query_params.get("status")
+        participant_type = request.query_params.get("participant_type")
+        search = request.query_params.get("search")
+
+        if event_id:
+            qs = qs.filter(event_id=event_id)
+        if reg_status:
+            qs = qs.filter(status=reg_status.upper())
+        if participant_type:
+            qs = qs.filter(participant_type=participant_type.upper())
+        if search:
+            q = search.strip()
+            qs = qs.filter(
+                Q(registration_code__icontains=q)
+                | Q(participant_name__icontains=q)
+                | Q(participant_email__icontains=q)
+                | Q(college_name__icontains=q)
+            )
+
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(qs, request)
+        serializer = AcademicEventRegistrationSerializer(page, many=True)
+        return paginator.get_paginated_response(
+            serializer.data,
+            message="Event registrations fetched successfully.",
+        )
+
+    @auto_schema(
+        summary="Register for an FDP, Guest Lecture, or Workshop",
+        request=AcademicEventRegistrationSerializer,
+        response=AcademicEventRegistrationSerializer,
+    )
+    def post(self, request):
+        serializer = AcademicEventRegistrationSerializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+            linked_user = request.user if request.user and request.user.is_authenticated else None
+            registration = serializer.save(user=linked_user)
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Registration failed.")
+
+        CacheHook.bump_version(CacheKeys.ACADEMIC_EVENTS)
+
+        return success_response(
+            data=AcademicEventRegistrationSerializer(registration).data,
+            message="Successfully registered for the academic event.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Cancel an event registration (Participant or Admin)",
+        params={"id*": "Event registration ID to cancel"},
+    )
+    def delete(self, request):
+        reg_id = request.query_params.get("id")
+        if not reg_id:
+            return error_response(message="Query parameter 'id' is required.")
+
+        registration = AcademicEventRegistration.objects.filter(id=reg_id).first()
+        if not registration:
+            return error_response(
+                message="Event registration not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        user = request.user
+        is_admin = _is_academic_admin(user)
+        is_owner = (
+            registration.user_id == user.id
+            or registration.participant_email.lower() == user.email.lower()
+        )
+
+        if not (is_admin or is_owner):
+            return error_response(
+                message="You do not have permission to cancel this registration.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        registration.status = AcademicEventRegistration.RegistrationStatus.CANCELLED
+        registration.save(update_fields=["status", "updated_at"])
+        CacheHook.bump_version(CacheKeys.ACADEMIC_EVENTS)
+
+        return success_response(message="Event registration cancelled successfully.")
+
+
+
+        
+class CampusEventRequestView(APIView):
+    """
+    GET    /api/academics/campus-requests/         -> Role-scoped list (Admin: all, SPOC/User: own) or ?id=<id>
+    POST   /api/academics/campus-requests/         -> College SPOC / Faculty / Visitor submits campus event request
+    PUT    /api/academics/campus-requests/?id=<id> -> Admin reviews, approves, schedules (links AcademicEvent), or rejects
+    DELETE /api/academics/campus-requests/?id=<id> -> Submitter (while PENDING) or Admin deletes request
+    """
+    parser_classes = [JSONParser, FormParser]
+
+    def get_permissions(self):
+        if self.request.method == "POST":
+            return [AllowAny()]
+        if self.request.method == "PUT":
+            return [IsAuthenticated(), HasModulePermission.for_module("Academics", "is_update")(),]
+        return [IsAuthenticated()]
+
+    @auto_schema(
+        summary="List campus FDP / Guest Lecture requests (Admin: all, SPOC/User: own)",
+        params={
+            "id": "Filter by specific campus event request ID",
+            "status": "Filter by PENDING, APPROVED, SCHEDULED, or REJECTED",
+            "event_type": "Filter by FDP, GUEST_LECTURE, or WORKSHOP",
+            "college": "Filter by College ID",
+            "search": "Search by request_code, college_name, contact_person_name, or proposed_topic",
+            "page": "Page number",
+            "size": "Page size",
+        },
+        response=CampusEventRequestSerializer,
+        many=True,
+    )
+    def get(self, request):
+        # Intentionally NOT cached because results are scoped per user/SPOC/admin
+        req_id = request.query_params.get("id")
+        user = request.user
+        is_admin = _is_academic_admin(user)
+
+        qs = CampusEventRequest.objects.select_related("college", "requested_by", "linked_event").all()
+
+        if not is_admin:
+            managed_college_ids = list(
+                user.managed_colleges.filter(is_active=True).values_list("id", flat=True)
+            )
+            managed_college_names = list(
+                user.managed_colleges.filter(is_active=True).values_list("name", flat=True)
+            )
+            scope_q = Q(requested_by=user) | Q(contact_email__iexact=user.email)
+            if managed_college_ids:
+                scope_q |= Q(college_id__in=managed_college_ids)
+            for c_name in managed_college_names:
+                scope_q |= Q(college_name__iexact=c_name)
+            qs = qs.filter(scope_q)
+
+        if req_id:
+            campus_req = qs.filter(id=req_id).first()
+            if not campus_req:
+                return error_response(
+                    message="Campus event request not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=CampusEventRequestSerializer(campus_req).data,
+                message="Campus event request fetched successfully.",
+            )
+
+        req_status = request.query_params.get("status")
+        event_type = request.query_params.get("event_type")
+        college_id = request.query_params.get("college")
+        search = request.query_params.get("search")
+
+        if req_status:
+            qs = qs.filter(status=req_status.upper())
+        if event_type:
+            qs = qs.filter(event_type=event_type.upper())
+        if college_id:
+            qs = qs.filter(college_id=college_id)
+        if search:
+            q = search.strip()
+            qs = qs.filter(
+                Q(request_code__icontains=q)
+                | Q(college_name__icontains=q)
+                | Q(contact_person_name__icontains=q)
+                | Q(proposed_topic__icontains=q)
+            )
+
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(qs, request)
+        serializer = CampusEventRequestSerializer(page, many=True)
+        return paginator.get_paginated_response(
+            serializer.data,
+            message="Campus event requests fetched successfully.",
+        )
+
+    @auto_schema(
+        summary="Submit a request for SKM Electronics to host an FDP or Guest Lecture",
+        request=CampusEventRequestSerializer,
+        response=CampusEventRequestSerializer,
+    )
+    def post(self, request):
+        serializer = CampusEventRequestSerializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+            user = request.user if request.user and request.user.is_authenticated else None
+
+            # Auto-link partner college if SPOC submits without explicitly passing college ID
+            college = serializer.validated_data.get("college")
+            if not college and user:
+                college = user.managed_colleges.filter(is_active=True).first()
+
+            campus_req = serializer.save(requested_by=user, college=college)
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+        return success_response(
+            data=CampusEventRequestSerializer(campus_req).data,
+            message="Campus event request submitted successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Review, approve, schedule, or reject a campus event request (Admin)",
+        params={"id*": "Campus event request ID"},
+        request=CampusEventRequestReviewSerializer,
+        response=CampusEventRequestSerializer,
+    )
+    def put(self, request):
+        req_id = request.query_params.get("id")
+        if not req_id:
+            return error_response(message="Query parameter 'id' is required.")
+
+        campus_req = CampusEventRequest.objects.filter(id=req_id).first()
+        if not campus_req:
+            return error_response(
+                message="Campus event request not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = CampusEventRequestReviewSerializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+        new_status = serializer.validated_data["status"]
+        admin_remarks = serializer.validated_data.get("admin_remarks", campus_req.admin_remarks)
+        linked_event = serializer.validated_data.get("linked_event", campus_req.linked_event)
+
+        # If an AcademicEvent is linked, automatically promote status to SCHEDULED unless explicitly rejected
+        if linked_event and new_status == CampusEventRequest.RequestStatus.APPROVED:
+            new_status = CampusEventRequest.RequestStatus.SCHEDULED
+
+        campus_req.status = new_status
+        campus_req.admin_remarks = admin_remarks
+        campus_req.linked_event = linked_event
+        campus_req.save()
+
+        return success_response(
+            data=CampusEventRequestSerializer(campus_req).data,
+            message="Campus event request updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete a campus event request (Submitter if Pending, or Admin)",
+        params={"id*": "Campus event request ID to delete"},
+    )
+    def delete(self, request):
+        req_id = request.query_params.get("id")
+        if not req_id:
+            return error_response(message="Query parameter 'id' is required.")
+
+        campus_req = CampusEventRequest.objects.filter(id=req_id).first()
+        if not campus_req:
+            return error_response(
+                message="Campus event request not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        user = request.user
+        is_admin = _is_academic_admin(user)
+        is_owner = (
+            campus_req.requested_by_id == user.id
+            or campus_req.contact_email.lower() == user.email.lower()
+        )
+
+        if not (is_admin or is_owner):
+            return error_response(
+                message="You do not have permission to delete this request.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        if not is_admin and campus_req.status != CampusEventRequest.RequestStatus.PENDING:
+            return error_response(
+                message="Only pending requests can be deleted by the submitter."
+            )
+
+        campus_req.delete()
+        return success_response(message="Campus event request deleted successfully.")
