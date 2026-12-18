@@ -365,6 +365,13 @@ class InvoiceService:
         for idx, item in enumerate(order.items.all(), start=1):
             paid_line = item.line_total or (item.unit_price * item.quantity)
             item_desc = Paragraph(f"<b>{item.product_name}</b>", style_normal)
+            
+            hsn_value = (
+                getattr(item, "hsn_code", "")
+                or getattr(getattr(item, "product", None), "hsn_code", "")
+                or getattr(invoice, "hsn_code", "")
+                or "-"
+            )
 
             if is_gst:
                 rate = item.gst_rate or Decimal("0.00")
@@ -381,12 +388,12 @@ class InvoiceService:
                     cgst = (tax / Decimal("2")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                     sgst = tax - cgst
                     rows.append([
-                        str(idx), item_desc, item.hsn_code or "-", str(item.quantity),
+                        str(idx), item_desc, hsn_value or "-", str(item.quantity),
                         f"{base:,.2f}", f"{cgst:,.2f}\n({half_r:g}%)", f"{sgst:,.2f}\n({half_r:g}%)", f"{paid_line:,.2f}"
                     ])
                 else:
                     rows.append([
-                        str(idx), item_desc, item.hsn_code or "-", str(item.quantity),
+                        str(idx), item_desc, hsn_value or "-", str(item.quantity),
                         f"{base:,.2f}", f"{tax:,.2f}\n({rate:g}%)", f"{paid_line:,.2f}"
                     ])
             else:
@@ -417,7 +424,11 @@ class InvoiceService:
         for row_idx in range(1, len(rows)):
             if row_idx % 2 == 0:
                 table_cmds.append(("BACKGROUND", (0, row_idx), (-1, row_idx), zebra_bg))
-
+                
+        items_table.setStyle(TableStyle(table_cmds))
+        elements.append(items_table)
+        elements.append(Spacer(1, 14))
+        
         words_html = (
             f"<font size='7.5' color='#475569'><b>TOTAL AMOUNT IN WORDS</b></font><br/>"
             f"<b>{_amount_in_words(invoice.grand_total)}</b>"

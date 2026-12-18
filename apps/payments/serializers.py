@@ -147,6 +147,9 @@ class InvoiceGenerateSerializer(serializers.Serializer):
     """Validates customer's post-payment 'With GST' or 'Without GST' choice."""
 
     is_gst = serializers.BooleanField(default=True)
+    hsn_code = serializers.CharField(
+        max_length=8, required=False, allow_blank=True, default=""
+    )
     buyer_gstin = serializers.CharField(
         max_length=15, required=False, allow_blank=True, default=""
     )
@@ -156,8 +159,14 @@ class InvoiceGenerateSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         is_gst = attrs.get("is_gst", True)
+        hsn_code = attrs.get("hsn_code", "").strip()
         gstin = attrs.get("buyer_gstin", "").strip().upper()
         company = attrs.get("buyer_company_name", "").strip()
+
+        if is_gst and hsn_code and not re.match(r"^\d{4}(\d{2})?(\d{2})?$", hsn_code):
+            raise serializers.ValidationError(
+                {"hsn_code": "HSN code must be 4, 6, or 8 digits."}
+            )
 
         if is_gst and gstin:
             if not re.match(GSTIN_REGEX, gstin):
@@ -170,6 +179,7 @@ class InvoiceGenerateSerializer(serializers.Serializer):
                 )
 
         # Clear B2B fields if customer selected 'Without GST'
+        attrs["hsn_code"] = hsn_code if is_gst else ""
         attrs["buyer_gstin"] = gstin if is_gst else ""
         attrs["buyer_company_name"] = company if is_gst else ""
         return attrs
@@ -180,6 +190,7 @@ class InvoiceDetailSerializer(serializers.ModelSerializer):
 
     order_number = serializers.CharField(source="order.order_number", read_only=True)
     transaction_number = serializers.CharField(source="transaction.transaction_number", read_only=True)
+    items = serializers.SerializerMethodField()
 
     class Meta:
         model = Invoice
@@ -197,5 +208,24 @@ class InvoiceDetailSerializer(serializers.ModelSerializer):
             "igst_amount",
             "total_tax_amount",
             "grand_total",
+            "items",
             "generated_at",
+        ]
+
+    def get_items(self, obj):
+        return [
+            {
+                "product_name": item.product_name,
+                "product_sku": getattr(item, "product_sku", ""),
+                "hsn_code": (
+                    getattr(item, "hsn_code", "")
+                    or getattr(getattr(item, "product", None), "hsn_code", "")
+                    or getattr(obj, "hsn_code", "")
+                ),
+                "quantity": item.quantity,
+                "unit_price": str(item.unit_price),
+                "gst_rate": str(getattr(item, "gst_rate", "0.00")),
+                "line_total": str(item.line_total or (item.unit_price * item.quantity)),
+            }
+            for item in obj.order.items.all()
         ]
