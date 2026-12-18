@@ -2,8 +2,9 @@ import os
 import re
 from django.db import transaction
 from rest_framework import serializers
+from django.utils import timezone
 from accounts.models import Role, User
-from .models import College, CollegeMoU
+from .models import *
 from utils.email_service import send_spoc_welcome_email
 ALLOWED_SCOPE_AREAS = {
     "FINAL_YEAR_PROJECTS",
@@ -196,3 +197,236 @@ class CollegeMoUSerializer(serializers.ModelSerializer):
                 {"valid_until": "Valid until date cannot be earlier than valid from date."}
             )
         return attrs
+
+#FDP and Guest lecture 
+class AcademicEventSerializer(serializers.ModelSerializer):
+    college_name = serializers.CharField(source="college.name", read_only=True, default=None)
+    college_code = serializers.CharField(source="college.college_code", read_only=True, default=None)
+    registered_count = serializers.SerializerMethodField()
+    seats_remaining = serializers.SerializerMethodField()
+    is_registration_open = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AcademicEvent
+        fields = [
+            "id",
+            "event_code",
+            "title",
+            "event_type",
+            "department",
+            "description",
+            "speaker_name",
+            "speaker_designation",
+            "speaker_organization",
+            "mode",
+            "venue_or_meeting_link",
+            "start_datetime",
+            "end_datetime",
+            "registration_deadline",
+            "max_participants",
+            "registered_count",
+            "seats_remaining",
+            "is_registration_open",
+            "college",
+            "college_name",
+            "college_code",
+            "banner_image",
+            "status",
+            "is_active",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "event_code",
+            "registered_count",
+            "seats_remaining",
+            "is_registration_open",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_registered_count(self, obj):
+        # Uses annotated count if provided by view queryset, otherwise queries active registrations
+        if hasattr(obj, "active_registrations_count"):
+            return obj.active_registrations_count
+        return obj.registrations.exclude(
+            status=AcademicEventRegistration.RegistrationStatus.CANCELLED
+        ).count()
+
+    def get_seats_remaining(self, obj):
+        remaining = obj.max_participants - self.get_registered_count(obj)
+        return max(remaining, 0)
+
+    def get_is_registration_open(self, obj):
+        if not obj.is_active or obj.status != AcademicEvent.EventStatus.UPCOMING:
+            return False
+        now = timezone.now()
+        deadline = obj.registration_deadline or obj.start_datetime
+        if deadline and now > deadline:
+            return False
+        return self.get_seats_remaining(obj) > 0
+
+    def validate(self, attrs):
+        start_dt = attrs.get("start_datetime", getattr(self.instance, "start_datetime", None))
+        end_dt = attrs.get("end_datetime", getattr(self.instance, "end_datetime", None))
+        deadline = attrs.get("registration_deadline", getattr(self.instance, "registration_deadline", None))
+
+        if start_dt and end_dt and end_dt < start_dt:
+            raise serializers.ValidationError(
+                {"end_datetime": "End date/time cannot be earlier than start date/time."}
+            )
+        if deadline and start_dt and deadline > start_dt:
+            raise serializers.ValidationError(
+                {"registration_deadline": "Registration deadline cannot be after event start time."}
+            )
+        return attrs
+
+
+
+
+class AcademicEventRegistrationSerializer(serializers.ModelSerializer):
+    event_code = serializers.CharField(source="event.event_code", read_only=True)
+    event_title = serializers.CharField(source="event.title", read_only=True)
+    event_type = serializers.CharField(source="event.event_type", read_only=True)
+    event_start_datetime = serializers.DateTimeField(source="event.start_datetime", read_only=True)
+
+    class Meta:
+        model = AcademicEventRegistration
+        fields = [
+            "id",
+            "registration_code",
+            "event",
+            "event_code",
+            "event_title",
+            "event_type",
+            "event_start_datetime",
+            "user",
+            "participant_name",
+            "participant_email",
+            "participant_phone",
+            "participant_type",
+            "college_name",
+            "department",
+            "designation_or_roll_no",
+            "status",
+            "registered_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "registration_code",
+            "user",
+            "status",
+            "registered_at",
+            "updated_at",
+        ]
+
+    def validate_participant_email(self, value):
+        return value.strip().lower()
+
+    def validate(self, attrs):
+        event = attrs.get("event")
+        email = attrs.get("participant_email", "").strip().lower()
+
+        if not self.instance and event:
+            if not event.is_active or event.status != AcademicEvent.EventStatus.UPCOMING:
+                raise serializers.ValidationError(
+                    {"event": "Registrations are closed for this event."}
+                )
+
+            now = timezone.now()
+            deadline = event.registration_deadline or event.start_datetime
+            if deadline and now > deadline:
+                raise serializers.ValidationError(
+                    {"event": "The registration deadline for this event has passed."}
+                )
+
+            active_count = event.registrations.exclude(
+                status=AcademicEventRegistration.RegistrationStatus.CANCELLED
+            ).count()
+            if active_count >= event.max_participants:
+                raise serializers.ValidationError(
+                    {"event": "This event has reached maximum participant capacity."}
+                )
+
+            if AcademicEventRegistration.objects.filter(
+                event=event, participant_email__iexact=email
+            ).exists():
+                raise serializers.ValidationError(
+                    {"participant_email": "This email is already registered for this event."}
+                )
+
+        return attrs
+
+
+
+
+
+
+
+class CampusEventRequestSerializer(serializers.ModelSerializer):
+    linked_event_code = serializers.CharField(
+        source="linked_event.event_code", read_only=True, default=None
+    )
+
+    class Meta:
+        model = CampusEventRequest
+        fields = [
+            "id",
+            "request_code",
+            "college",
+            "requested_by",
+            "college_name",
+            "contact_person_name",
+            "contact_email",
+            "contact_phone",
+            "event_type",
+            "proposed_topic",
+            "department",
+            "target_audience",
+            "expected_participants",
+            "preferred_date",
+            "mode",
+            "remarks",
+            "status",
+            "admin_remarks",
+            "linked_event",
+            "linked_event_code",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "request_code",
+            "requested_by",
+            "status",
+            "admin_remarks",
+            "linked_event",
+            "linked_event_code",
+            "created_at",
+            "updated_at",
+        ]
+
+    def validate_contact_email(self, value):
+        return value.strip().lower()
+
+    def validate_expected_participants(self, value):
+        if value < 1:
+            raise serializers.ValidationError("Expected participants must be at least 1.")
+
+        return value
+class CampusEventRequestReviewSerializer(serializers.Serializer):
+    """Used by Admin to approve, schedule, or reject a college's campus event request."""
+    status = serializers.ChoiceField(
+    choices=CampusEventRequest.RequestStatus.choices,
+    required=True,
+    )
+    admin_remarks = serializers.CharField(required=False, allow_blank=True, default="")
+    linked_event = serializers.PrimaryKeyRelatedField(
+    queryset=AcademicEvent.objects.all(),
+    required=False,
+    allow_null=True,
+    )
