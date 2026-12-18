@@ -378,6 +378,130 @@ class CampusEventRequest(models.Model):
     def __str__(self):
         return f"{self.request_code} - {self.college_name} ({self.proposed_topic})"
     
+#government traininig programme information
+class GovtTrainingProgramme(models.Model):
+    class SchemeCategory(models.TextChoices):
+        NAAN_MUDHALVAN = "NAAN_MUDHALVAN", "Naan Mudhalvan (Tamil Nadu)"
+        AICTE = "AICTE", "AICTE Training / ATAL"
+        MSME = "MSME", "MSME Skill Development"
+        SKILL_INDIA = "SKILL_INDIA", "Skill India / PMKVY / NSDC"
+        NIELIT = "NIELIT", "NIELIT / MeitY"
+        TNSDC = "TNSDC", "TNSDC (Tamil Nadu Skill Development)"
+        OTHER = "OTHER", "Other Central / State Govt Scheme"
+
+    class ProgrammeMode(models.TextChoices):
+        ONLINE = "ONLINE", "Online"
+        OFFLINE = "OFFLINE", "Offline / Classroom"
+        HYBRID = "HYBRID", "Hybrid"
+
+    class ProgrammeStatus(models.TextChoices):
+        UPCOMING = "UPCOMING", "Upcoming"
+        OPEN = "OPEN", "Open for Application"
+        ONGOING = "ONGOING", "Ongoing"
+        CLOSED = "CLOSED", "Closed"
+
+    programme_code = models.CharField(max_length=50, unique=True, blank=True)
+    title = models.CharField(max_length=191, db_index=True)
+    scheme_category = models.CharField(
+        max_length=30,
+        choices=SchemeCategory.choices,
+        default=SchemeCategory.OTHER,
+        db_index=True,
+    )
+    organizing_body = models.CharField(
+        max_length=191,
+        help_text="e.g. TNSDC, MSME-DI Chennai, AICTE, NIELIT Chennai",
+    )
+    department_or_domain = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="e.g. Embedded Systems, IoT, VLSI, EV Technology, ECE/EEE",
+    )
+
+    summary = models.TextField(blank=True, default="")
+    eligibility_criteria = models.TextField(
+        blank=True,
+        default="",
+        help_text="e.g. Final-year B.E./B.Tech ECE/EEE students or Diploma holders",
+    )
+    benefits_and_certification = models.TextField(
+        blank=True,
+        default="",
+        help_text="e.g. Free Govt-certified training, stipend details, placement support",
+    )
+
+    mode = models.CharField(
+        max_length=20,
+        choices=ProgrammeMode.choices,
+        default=ProgrammeMode.OFFLINE,
+        db_index=True,
+    )
+    venue_or_location = models.CharField(max_length=191, blank=True, default="")
+    duration_text = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="e.g. 6 Weeks / 120 Hours",
+    )
+    is_free_of_cost = models.BooleanField(default=True)
+    fee_details = models.CharField(max_length=150, blank=True, default="Free (Govt Sponsored)")
+
+    application_deadline = models.DateField(null=True, blank=True, db_index=True)
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+
+    official_portal_url = models.URLField(max_length=255, blank=True, default="")
+    brochure_pdf = models.FileField(
+        upload_to="academics/govt_programmes/%Y/%m/",
+        null=True,
+        blank=True,
+    )
+
+    # Optional SKM Contact Person if SKM Electronics is a training partner / facilitator
+    skm_contact_person = models.CharField(max_length=150, blank=True, default="")
+    skm_contact_phone = models.CharField(max_length=20, blank=True, default="")
+
+    status = models.CharField(
+        max_length=20,
+        choices=ProgrammeStatus.choices,
+        default=ProgrammeStatus.OPEN,
+        db_index=True,
+    )
+    is_featured = models.BooleanField(default=False, db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_govt_programmes",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "academics_govt_training_programme"
+        ordering = ["-is_featured", "-created_at"]
+
+    def clean(self):
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError({"end_date": "End date cannot be earlier than start date."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+        if not self.programme_code:
+            year = datetime.date.today().year
+            self.programme_code = f"GOVT-{year}-{self.pk:04d}"
+            super().save(update_fields=["programme_code"])
+
+    def __str__(self):
+        return f"{self.programme_code} - {self.title}"
+
+    
 
 
 class JournalPublication(models.Model):

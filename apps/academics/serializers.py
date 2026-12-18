@@ -359,6 +359,68 @@ class AcademicEventRegistrationSerializer(serializers.ModelSerializer):
 
         return attrs
 
+class GovtTrainingProgrammeSerializer(serializers.ModelSerializer):
+    is_deadline_passed = serializers.SerializerMethodField()
+
+    class Meta:
+        model = GovtTrainingProgramme
+        fields = [
+            "id",
+            "programme_code",
+            "title",
+            "scheme_category",
+            "organizing_body",
+            "department_or_domain",
+            "summary",
+            "eligibility_criteria",
+            "benefits_and_certification",
+            "mode",
+            "venue_or_location",
+            "duration_text",
+            "is_free_of_cost",
+            "fee_details",
+            "application_deadline",
+            "is_deadline_passed",
+            "start_date",
+            "end_date",
+            "official_portal_url",
+            "brochure_pdf",
+            "skm_contact_person",
+            "skm_contact_phone",
+            "status",
+            "is_featured",
+            "is_active",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "programme_code",
+            "is_deadline_passed",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_is_deadline_passed(self, obj):
+        if not obj.application_deadline:
+            return False
+        return datetime.date.today() > obj.application_deadline
+
+    def validate(self, attrs):
+        start_date = attrs.get("start_date", getattr(self.instance, "start_date", None))
+        end_date = attrs.get("end_date", getattr(self.instance, "end_date", None))
+        if start_date and end_date and end_date < start_date:
+            raise serializers.ValidationError(
+                {"end_date": "End date cannot be earlier than start date."}
+            )
+        return attrs
+
+
+
+
+
 class CampusEventRequestSerializer(serializers.ModelSerializer):
     linked_event_code = serializers.CharField(
         source="linked_event.event_code", read_only=True, default=None

@@ -7,6 +7,7 @@ urlpatterns = [
     path("events/", AcademicEventView.as_view(), name="academic-events"),
     path("event-registrations/", AcademicEventRegistrationView.as_view(), name="academic-event-registrations"),
     path("campus-requests/", CampusEventRequestView.as_view(), name="campus-event-requests"),
+    path("govt-programmes/", GovtTrainingProgrammeView.as_view(), name="govt-training-programmes"),
     path('journal-publications/', JournalPublicationAPIView.as_view(), name='journal-publications'),
     path('journal-publications/approve/', JournalPublicationApprovalAPIView.as_view(), name='journal-publication-approve'),
     path('journal-publications/restrict-user/', UserPublicationRestrictionAPIView.as_view(), name='journal-publication-restrict-user'),
