@@ -20,3 +20,4 @@ class CacheKeys:
     COLLEGES = "colleges"
     COLLEGE_MOUS = "college_mous"
     ACADEMIC_EVENTS = "academic_events"
+    GOVT_PROGRAMMES = "govt_programmes"

@@ -7,4 +7,5 @@ urlpatterns = [
     path("events/", AcademicEventView.as_view(), name="academic-events"),
     path("event-registrations/", AcademicEventRegistrationView.as_view(), name="academic-event-registrations"),
     path("campus-requests/", CampusEventRequestView.as_view(), name="campus-event-requests"),
+    path("govt-programmes/", GovtTrainingProgrammeView.as_view(), name="govt-training-programmes"),
 ]

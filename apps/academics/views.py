@@ -722,8 +722,6 @@ class AcademicEventRegistrationView(APIView):
 
         return success_response(message="Event registration cancelled successfully.")
 
-
-
         
 class CampusEventRequestView(APIView):
     """
@@ -921,3 +919,170 @@ class CampusEventRequestView(APIView):
 
         campus_req.delete()
         return success_response(message="Campus event request deleted successfully.")
+    
+class GovtTrainingProgrammeView(APIView):
+    """
+    GET    /api/academics/govt-programmes/         -> Public paginated list (or ?id=<id> single detail)
+    POST   /api/academics/govt-programmes/         -> Admin publishes a new Govt training programme
+    PUT    /api/academics/govt-programmes/?id=<id> -> Admin updates programme details / brochure / status
+    DELETE /api/academics/govt-programmes/?id=<id> -> Admin deletes programme
+    """
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        flag_map = {
+            "POST": "is_upload",
+            "PUT": "is_update",
+            "DELETE": "is_delete",
+        }
+        return [IsAuthenticated(), HasModulePermission.for_module("Academics", flag_map[self.request.method])(),]
+
+    @auto_schema(
+        summary="List or retrieve Government Training Programme information",
+        params={
+            "id": "Filter by specific programme ID",
+            "scheme_category": "Filter by NAAN_MUDHALVAN, AICTE, MSME, SKILL_INDIA, NIELIT, TNSDC, or OTHER",
+            "mode": "Filter by ONLINE, OFFLINE, or HYBRID",
+            "status": "Filter by UPCOMING, OPEN, ONGOING, or CLOSED",
+            "department": "Filter by department or domain (partial match)",
+            "is_featured": "Filter featured programmes (true/false)",
+            "search": "Search by title, programme_code, organizing_body, or department_or_domain",
+            "page": "Page number",
+            "size": "Page size",
+        },
+        response=GovtTrainingProgrammeSerializer,
+        many=True,
+    )
+    @CacheHook.cache_api_response(namespace=CacheKeys.GOVT_PROGRAMMES, timeout=CacheTTL.LONG)
+    def get(self, request):
+        prog_id = request.query_params.get("id")
+        is_admin = _is_academic_admin(request.user)
+
+        qs = GovtTrainingProgramme.objects.select_related("created_by").all()
+
+        if not is_admin:
+            qs = qs.filter(is_active=True)
+
+        if prog_id:
+            programme = qs.filter(id=prog_id).first()
+            if not programme:
+                return error_response(
+                    message="Government training programme not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=GovtTrainingProgrammeSerializer(programme, context={"request": request}).data,
+                message="Government training programme fetched successfully.",
+            )
+
+        scheme_category = request.query_params.get("scheme_category")
+        mode = request.query_params.get("mode")
+        prog_status = request.query_params.get("status")
+        department = request.query_params.get("department")
+        is_featured = request.query_params.get("is_featured")
+        search = request.query_params.get("search")
+
+        if scheme_category:
+            qs = qs.filter(scheme_category=scheme_category.upper())
+        if mode:
+            qs = qs.filter(mode=mode.upper())
+        if prog_status:
+            qs = qs.filter(status=prog_status.upper())
+        if department:
+            qs = qs.filter(department_or_domain__icontains=department.strip())
+        if is_featured is not None:
+            if is_featured.lower() in ("true", "1", "yes"):
+                qs = qs.filter(is_featured=True)
+            elif is_featured.lower() in ("false", "0", "no"):
+                qs = qs.filter(is_featured=False)
+        if search:
+            q = search.strip()
+            qs = qs.filter(
+                Q(title__icontains=q)
+                | Q(programme_code__icontains=q)
+                | Q(organizing_body__icontains=q)
+                | Q(department_or_domain__icontains=q)
+            )
+
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(qs, request)
+        serializer = GovtTrainingProgrammeSerializer(page, many=True, context={"request": request})
+        return paginator.get_paginated_response(
+            serializer.data,
+            message="Government training programmes fetched successfully.",
+        )
+
+    @auto_schema(
+        summary="Publish a new Government Training Programme (Admin)",
+        request=GovtTrainingProgrammeSerializer,
+        response=GovtTrainingProgrammeSerializer,
+    )
+    def post(self, request):
+        serializer = GovtTrainingProgrammeSerializer(data=request.data, context={"request": request})
+        try:
+            serializer.is_valid(raise_exception=True)
+            programme = serializer.save(created_by=request.user)
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+        CacheHook.bump_version(CacheKeys.GOVT_PROGRAMMES)
+        return success_response(
+            data=GovtTrainingProgrammeSerializer(programme, context={"request": request}).data,
+            message="Government training programme published successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update a Government Training Programme (Admin)",
+        params={"id*": "Government training programme ID"},
+        request=GovtTrainingProgrammeSerializer,
+        response=GovtTrainingProgrammeSerializer,
+    )
+    def put(self, request):
+        prog_id = request.query_params.get("id")
+        if not prog_id:
+            return error_response(message="Query parameter 'id' is required.")
+
+        programme = GovtTrainingProgramme.objects.filter(id=prog_id).first()
+        if not programme:
+            return error_response(
+                message="Government training programme not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = GovtTrainingProgrammeSerializer(
+            programme, data=request.data, partial=True, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+            updated_prog = serializer.save()
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+        CacheHook.bump_version(CacheKeys.GOVT_PROGRAMMES)
+        return success_response(
+            data=GovtTrainingProgrammeSerializer(updated_prog, context={"request": request}).data,
+            message="Government training programme updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete a Government Training Programme (Admin)",
+        params={"id*": "Government training programme ID to delete"},
+    )
+    def delete(self, request):
+        prog_id = request.query_params.get("id")
+        if not prog_id:
+            return error_response(message="Query parameter 'id' is required.")
+
+        programme = GovtTrainingProgramme.objects.filter(id=prog_id).first()
+        if not programme:
+            return error_response(
+                message="Government training programme not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        programme.delete()
+        CacheHook.bump_version(CacheKeys.GOVT_PROGRAMMES)
+        return success_response(message="Government training programme deleted successfully.")

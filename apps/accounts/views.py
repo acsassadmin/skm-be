@@ -639,12 +639,21 @@ class UserView(APIView):
 
         role_code = request.query_params.get("role")
         is_approved = request.query_params.get("is_approved")
+        
+        search = request.query_params.get("search", "").strip()
 
         queryset = base_qs
         if role_code:
             queryset = queryset.filter(roles__code=role_code.upper())
         if is_approved is not None and is_approved != "":
             queryset = queryset.filter(is_approved=is_approved.lower() == "true")
+        if search:
+            queryset = queryset.filter(
+                Q(full_name__icontains=search)
+                | Q(email__icontains=search)
+                | Q(phone__icontains=search)
+                | Q(username__icontains=search)
+            )
 
         serializer = UserSerializer(queryset.distinct(), many=True, context={"request": request})
         return success_response(
