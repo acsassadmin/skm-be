@@ -1,17 +1,22 @@
-from decimal import Decimal, ROUND_HALF_UP
-from django.db import models, transaction
+from decimal import ROUND_HALF_UP, Decimal
+
 from catalogue.models import Product
+from django.db import models, transaction
 from orders.models import Cart, Coupon, Order, OrderItem
-from orders.services.cart_service import is_user_dealer, calculate_coupon_discount
+from orders.services.cart_service import calculate_coupon_discount, is_user_dealer
 
 
 def quantize_money(amount: Decimal) -> Decimal:
     return Decimal(amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def calculate_line_amounts(unit_price: Decimal, quantity: int, gst_rate: Decimal) -> dict[str, Decimal]:
+def calculate_line_amounts(
+    unit_price: Decimal, quantity: int, gst_rate: Decimal
+) -> dict[str, Decimal]:
     line_subtotal = quantize_money(Decimal(unit_price) * Decimal(quantity))
-    tax_amount = quantize_money((line_subtotal * Decimal(gst_rate or 0)) / Decimal("100.00"))
+    tax_amount = quantize_money(
+        (line_subtotal * Decimal(gst_rate or 0)) / Decimal("100.00")
+    )
     line_total = quantize_money(line_subtotal + tax_amount)
     return {
         "line_subtotal": line_subtotal,
@@ -20,7 +25,9 @@ def calculate_line_amounts(unit_price: Decimal, quantity: int, gst_rate: Decimal
     }
 
 
-def recalculate_order_totals(order: Order, shipping_amount: Decimal | None = None) -> Order:
+def recalculate_order_totals(
+    order: Order, shipping_amount: Decimal | None = None
+) -> Order:
     items = list(order.items.all())
 
     subtotal = quantize_money(
@@ -52,7 +59,9 @@ def recalculate_order_totals(order: Order, shipping_amount: Decimal | None = Non
     order.subtotal_amount = subtotal
     order.discount_amount = discount
     order.tax_amount = tax_amount
-    order.total_amount = quantize_money(taxable_amount + tax_amount + order.shipping_amount)
+    order.total_amount = quantize_money(
+        taxable_amount + tax_amount + order.shipping_amount
+    )
 
     order.save(
         update_fields=[
@@ -129,7 +138,9 @@ def create_order_from_cart(
     recalculate_order_totals(order, shipping_amount=shipping_amount)
 
     if coupon and order.discount_amount > Decimal("0.00"):
-        Coupon.objects.filter(pk=coupon.pk).update(used_count=models.F("used_count") + 1)
+        Coupon.objects.filter(pk=coupon.pk).update(
+            used_count=models.F("used_count") + 1
+        )
 
     cart.items.all().delete()
     cart.applied_coupon = None
@@ -139,7 +150,9 @@ def create_order_from_cart(
 
 
 @transaction.atomic
-def add_or_update_order_item(order: Order, product: Product, quantity: int) -> OrderItem:
+def add_or_update_order_item(
+    order: Order, product: Product, quantity: int
+) -> OrderItem:
     if quantity < 1:
         raise ValueError("Quantity must be at least 1.")
 
@@ -150,7 +163,9 @@ def add_or_update_order_item(order: Order, product: Product, quantity: int) -> O
     delta = quantity - old_qty
 
     if delta > 0 and locked_product.stock_quantity < delta:
-        raise ValueError(f"Only {locked_product.stock_quantity} additional unit(s) available.")
+        raise ValueError(
+            f"Only {locked_product.stock_quantity} additional unit(s) available."
+        )
 
     if delta != 0:
         locked_product.stock_quantity -= delta

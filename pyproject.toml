@@ -19,3 +19,15 @@ dependencies = [
     "reportlab>=5.1.0",
     "qrcode[pil]>=8.2",
 ]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.8",
+]
+[tool.ruff]
+# Skip auto-generated Django migrations
+exclude = ["**/migrations/*.py"]
+
+[tool.ruff.lint]
+# Ignore mutable class attributes (standard in Django Meta/Admin/Serializers)
+ignore = ["RUF012"]

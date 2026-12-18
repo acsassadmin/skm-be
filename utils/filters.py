@@ -11,7 +11,7 @@ def apply_search_and_filters(queryset, request, search_fields=None, filter_field
     query_params = request.query_params
 
     # 1. Keyword Search (?search=...)
-    search_query = query_params.get('search', '').strip()
+    search_query = query_params.get("search", "").strip()
     if search_query and search_fields:
         q_objects = Q()
         for field in search_fields:
@@ -26,8 +26,8 @@ def apply_search_and_filters(queryset, request, search_fields=None, filter_field
                 queryset = queryset.filter(**{model_field: value})
 
     # 3. Date Range Filters on created_at (?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD)
-    start_date = query_params.get('start_date')
-    end_date = query_params.get('end_date')
+    start_date = query_params.get("start_date")
+    end_date = query_params.get("end_date")
     if start_date:
         queryset = queryset.filter(created_at__date__gte=start_date)
     if end_date:

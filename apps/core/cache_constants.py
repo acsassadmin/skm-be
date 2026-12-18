@@ -1,9 +1,10 @@
 # core/cache_constants.py
 
+
 class CacheTTL:
-    SHORT = 60              # 1 minute
-    MEDIUM = 60 * 15        # 15 minutes
-    LONG = 60 * 60 * 2      # 2 hours
+    SHORT = 60  # 1 minute
+    MEDIUM = 60 * 15  # 15 minutes
+    LONG = 60 * 60 * 2  # 2 hours
 
 
 class CacheKeys:

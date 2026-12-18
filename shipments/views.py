@@ -1,3 +1,4 @@
+from core.schema import auto_schema
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -5,8 +6,8 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
-from utils.permissions import HasModulePermission
 from utils.pagination import StandardPagination
+from utils.permissions import HasModulePermission
 from utils.responses import error_response, success_response
 
 from .models import Shipment
@@ -17,7 +18,6 @@ from .serializers import (
     ShipmentUpdateSerializer,
 )
 
-from core.schema import auto_schema
 SHIPMENT_MODULE = "Shipments"
 
 
@@ -39,7 +39,11 @@ class ShipmentView(APIView):
             "DELETE": "is_delete",
         }
         flag = perm_map.get(self.request.method, "is_view")
-        return [IsAuthenticated(), HasModulePermission.for_module(SHIPMENT_MODULE, flag)()]
+        return [
+            IsAuthenticated(),
+            HasModulePermission.for_module(SHIPMENT_MODULE, flag)(),
+        ]
+
     @auto_schema(
         summary="List shipments or retrieve a single shipment by ?id=",
         params={
@@ -96,6 +100,7 @@ class ShipmentView(APIView):
         return paginator.get_paginated_response(
             serializer.data, message="Shipments fetched successfully."
         )
+
     @auto_schema(
         summary="Create a shipment and synchronize Order / ReturnRequest status",
         request=ShipmentCreateSerializer,
@@ -119,6 +124,7 @@ class ShipmentView(APIView):
                 message="Validation failed while creating shipment.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
+
     @auto_schema(
         summary="Update shipment details or status by ?id=",
         params={"id*": int},
@@ -156,6 +162,7 @@ class ShipmentView(APIView):
                 message="Validation failed while updating shipment.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
+
     @auto_schema(
         summary="Delete a shipment in LABEL_CREATED status by ?id=",
         params={"id*": int},
@@ -172,7 +179,9 @@ class ShipmentView(APIView):
         shipment = get_object_or_404(Shipment, pk=shipment_id)
         if shipment.status != Shipment.ShipmentStatus.LABEL_CREATED:
             return error_response(
-                errors={"status": "Only shipments in LABEL_CREATED status can be deleted."},
+                errors={
+                    "status": "Only shipments in LABEL_CREATED status can be deleted."
+                },
                 message="Cannot delete shipment once picked up or in transit.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
@@ -191,6 +200,7 @@ class ShipmentEventView(APIView):
         IsAuthenticated,
         HasModulePermission.for_module(SHIPMENT_MODULE, "is_update"),
     ]
+
     @auto_schema(
         summary="Log a new shipment tracking milestone/checkpoint",
         request=ShipmentAddEventSerializer,
@@ -226,6 +236,7 @@ class ShipmentTrackView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
+
     @auto_schema(
         summary="Track shipment by ?order_number= or ?tracking_number=",
         params={
@@ -250,9 +261,10 @@ class ShipmentTrackView(APIView):
             "order", "order__user", "return_request"
         ).prefetch_related("events", "events__updated_by")
 
-        is_admin = request.user.is_staff or request.user.roles.filter(
-            code="ADMIN", is_active=True
-        ).exists()
+        is_admin = (
+            request.user.is_staff
+            or request.user.roles.filter(code="ADMIN", is_active=True).exists()
+        )
         if not is_admin:
             queryset = queryset.filter(order__user=request.user)
 
@@ -260,7 +272,9 @@ class ShipmentTrackView(APIView):
             shipment = queryset.filter(tracking_number__iexact=tracking_number).first()
             if not shipment:
                 return error_response(
-                    errors={"tracking_number": "No shipment found for this tracking number."},
+                    errors={
+                        "tracking_number": "No shipment found for this tracking number."
+                    },
                     message="Shipment not found.",
                     status_code=status.HTTP_404_NOT_FOUND,
                 )

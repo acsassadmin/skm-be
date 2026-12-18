@@ -1,9 +1,10 @@
 from urllib.parse import quote
+
 from django.db import transaction
 from django.utils import timezone
-from rest_framework.exceptions import ValidationError
 from orders.models import Order
 from payments.models import PaymentSetting, PaymentTransaction
+from rest_framework.exceptions import ValidationError
 
 
 class PaymentService:
@@ -12,7 +13,9 @@ class PaymentService:
         return PaymentSetting.objects.filter(is_active=True).first()
 
     @staticmethod
-    def build_upi_intent_url(setting: PaymentSetting, order: Order, txn: PaymentTransaction) -> str:
+    def build_upi_intent_url(
+        setting: PaymentSetting, order: Order, txn: PaymentTransaction
+    ) -> str:
         """Generates a mobile UPI deep-link with pre-filled amount and TXN reference."""
         if not setting or not setting.upi_id:
             return ""
@@ -29,7 +32,7 @@ class PaymentService:
         order: Order, user, gateway: str = PaymentTransaction.Gateway.MANUAL_UPI
     ) -> dict:
         setting = PaymentService.get_active_setting()
-        
+
         if gateway == PaymentTransaction.Gateway.MANUAL_UPI:
             if setting and not setting.is_manual_upi_enabled:
                 raise ValidationError("Manual UPI payment is currently disabled.")
@@ -44,7 +47,7 @@ class PaymentService:
             status=PaymentTransaction.Status.PENDING,
             amount=order.total_amount,
         )
-        order.payment_status=order.PaymentStatus.INITIATE
+        order.payment_status = order.PaymentStatus.INITIATE
         order.save(update_fields=["payment_status", "updated_at"])
 
         if gateway == PaymentTransaction.Gateway.MANUAL_UPI:
@@ -57,12 +60,18 @@ class PaymentService:
                 "amount": str(txn.amount),
                 "payment_details": {
                     "label": setting.label if setting else "SKM Electronics UPI",
-                    "account_holder_name": setting.account_holder_name if setting else "SKM Electronics",
+                    "account_holder_name": setting.account_holder_name
+                    if setting
+                    else "SKM Electronics",
                     "upi_id": setting.upi_id if setting else "",
                     "upi_mobile_number": setting.upi_mobile_number if setting else "",
-                    "qr_code_image": setting.qr_code_image.url if (setting and setting.qr_code_image) else None,
+                    "qr_code_image": setting.qr_code_image.url
+                    if (setting and setting.qr_code_image)
+                    else None,
                     "instructions": setting.payment_instructions if setting else "",
-                    "upi_intent_url": PaymentService.build_upi_intent_url(setting, order, txn),
+                    "upi_intent_url": PaymentService.build_upi_intent_url(
+                        setting, order, txn
+                    ),
                 },
             }
 
@@ -94,7 +103,9 @@ class PaymentService:
         payment_screenshot=None,
     ) -> PaymentTransaction:
         if txn.gateway != PaymentTransaction.Gateway.MANUAL_UPI:
-            raise ValidationError("Proof submission is only valid for Manual UPI transactions.")
+            raise ValidationError(
+                "Proof submission is only valid for Manual UPI transactions."
+            )
 
         if txn.status == PaymentTransaction.Status.VERIFIED:
             raise ValidationError("This payment is already verified.")
@@ -116,7 +127,9 @@ class PaymentService:
             .exists()
         )
         if duplicate_exists:
-            raise ValidationError("This UTR / Reference number has already been submitted for another payment.")
+            raise ValidationError(
+                "This UTR / Reference number has already been submitted for another payment."
+            )
 
         txn.utr_number = utr_clean
         txn.payer_upi_or_mobile = payer_upi_or_mobile.strip()
@@ -124,7 +137,7 @@ class PaymentService:
             txn.payment_screenshot = payment_screenshot
         txn.status = PaymentTransaction.Status.PENDING_VERIFICATION
         txn.save()
-        txn.order.payment_status=Order.PaymentStatus.PENDING_VERIFICATION
+        txn.order.payment_status = Order.PaymentStatus.PENDING_VERIFICATION
         txn.order.save(update_fields=["payment_status", "updated_at"])
         return txn
 

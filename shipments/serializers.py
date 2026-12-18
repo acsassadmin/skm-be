@@ -1,8 +1,8 @@
 from django.db import transaction
 from django.utils import timezone
+from orders.models import Order, ReturnRequest
 from rest_framework import serializers
 
-from orders.models import Order, ReturnRequest
 from .models import Shipment, ShipmentTrackingEvent
 
 
@@ -28,11 +28,19 @@ class ShipmentTrackingEventSerializer(serializers.ModelSerializer):
 
 class ShipmentSerializer(serializers.ModelSerializer):
     order_number = serializers.CharField(source="order.order_number", read_only=True)
-    customer_name = serializers.CharField(source="order.shipping_full_name", read_only=True)
-    customer_phone = serializers.CharField(source="order.shipping_phone", read_only=True)
+    customer_name = serializers.CharField(
+        source="order.shipping_full_name", read_only=True
+    )
+    customer_phone = serializers.CharField(
+        source="order.shipping_phone", read_only=True
+    )
     shipping_city = serializers.CharField(source="order.shipping_city", read_only=True)
-    shipping_state = serializers.CharField(source="order.shipping_state", read_only=True)
-    shipping_pincode = serializers.CharField(source="order.shipping_pincode", read_only=True)
+    shipping_state = serializers.CharField(
+        source="order.shipping_state", read_only=True
+    )
+    shipping_pincode = serializers.CharField(
+        source="order.shipping_pincode", read_only=True
+    )
     return_number = serializers.CharField(
         source="return_request.return_number", read_only=True, default=None
     )
@@ -110,11 +118,15 @@ class ShipmentCreateSerializer(serializers.ModelSerializer):
         if shipment_type == Shipment.ShipmentType.FORWARD:
             if return_request is not None:
                 raise serializers.ValidationError(
-                    {"return_request": "Return request must be empty for forward shipments."}
+                    {
+                        "return_request": "Return request must be empty for forward shipments."
+                    }
                 )
             if order.status in {Order.Status.CANCELLED, Order.Status.REFUNDED}:
                 raise serializers.ValidationError(
-                    {"order": f"Cannot create shipment for a {order.status.lower()} order."}
+                    {
+                        "order": f"Cannot create shipment for a {order.status.lower()} order."
+                    }
                 )
             if Shipment.objects.filter(
                 order=order, shipment_type=Shipment.ShipmentType.FORWARD
@@ -126,18 +138,24 @@ class ShipmentCreateSerializer(serializers.ModelSerializer):
         elif shipment_type == Shipment.ShipmentType.RETURN_PICKUP:
             if return_request is None:
                 raise serializers.ValidationError(
-                    {"return_request": "return_request is required for RETURN_PICKUP shipments."}
+                    {
+                        "return_request": "return_request is required for RETURN_PICKUP shipments."
+                    }
                 )
             if return_request.order_id != order.id:
                 raise serializers.ValidationError(
-                    {"return_request": "Return request does not belong to the selected order."}
+                    {
+                        "return_request": "Return request does not belong to the selected order."
+                    }
                 )
             if return_request.status in {
                 ReturnRequest.Status.REJECTED,
                 ReturnRequest.Status.COMPLETED,
             }:
                 raise serializers.ValidationError(
-                    {"return_request": f"Cannot schedule pickup for a {return_request.status.lower()} return."}
+                    {
+                        "return_request": f"Cannot schedule pickup for a {return_request.status.lower()} return."
+                    }
                 )
 
         return attrs
@@ -150,9 +168,7 @@ class ShipmentCreateSerializer(serializers.ModelSerializer):
 
         shipment = Shipment.objects.create(**validated_data)
 
-        default_remark = (
-            f"Shipment created with {shipment.courier_name} (AWB: {shipment.tracking_number})"
-        )
+        default_remark = f"Shipment created with {shipment.courier_name} (AWB: {shipment.tracking_number})"
         ShipmentTrackingEvent.objects.create(
             shipment=shipment,
             status=shipment.status,
@@ -204,7 +220,8 @@ class ShipmentUpdateSerializer(serializers.ModelSerializer):
                 shipment=instance,
                 status=instance.status,
                 location=location,
-                remarks=event_remarks or f"Shipment status updated to {instance.get_status_display()}",
+                remarks=event_remarks
+                or f"Shipment status updated to {instance.get_status_display()}",
                 source=ShipmentTrackingEvent.EventSource.MANUAL,
                 event_time=timezone.now(),
                 updated_by=user if user.is_authenticated else None,
@@ -244,7 +261,10 @@ class ShipmentAddEventSerializer(serializers.ModelSerializer):
 
         shipment = event.shipment
         shipment.status = event.status
-        if event.status == Shipment.ShipmentStatus.DELIVERED and not shipment.delivered_at:
+        if (
+            event.status == Shipment.ShipmentStatus.DELIVERED
+            and not shipment.delivered_at
+        ):
             shipment.delivered_at = event.event_time
         shipment.save()
 

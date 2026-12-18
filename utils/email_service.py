@@ -1,11 +1,12 @@
 import logging
 import threading
+
 from django.conf import settings
+from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
-from django.utils.html import strip_tags
-from django.contrib.auth.tokens import default_token_generator
 from django.utils.encoding import force_bytes
+from django.utils.html import strip_tags
 from django.utils.http import urlsafe_base64_encode
 
 logger = logging.getLogger(__name__)
@@ -56,7 +57,6 @@ def send_otp_email(recipient: str, otp_code: str, purpose: str = "Verification")
         template_name="emails/otp.html",
         context={"otp_code": otp_code, "purpose": purpose},
     )
-    
 
 
 def send_account_approval_email(
@@ -88,7 +88,9 @@ def send_account_approval_email(
 def send_password_reset_email(user):
     uid = urlsafe_base64_encode(force_bytes(user.pk))
     token = default_token_generator.make_token(user)
-    frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
+    frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip(
+        "/"
+    )
     reset_url = f"{frontend_url}/reset-password?uid={uid}&token={token}"
 
     user_name = getattr(user, "full_name", "") or user.get_full_name() or user.email
@@ -102,6 +104,7 @@ def send_password_reset_email(user):
             "reset_url": reset_url,
         },
     )
+
 
 def send_account_activation_email(
     recipient: str,
@@ -125,8 +128,8 @@ def send_account_activation_email(
             "login_url": url,
         },
     )
-    
-    
+
+
 def send_announcement_in_background(recipient_emails, subject, context):
     html_content = render_to_string("emails/announcement.html", context)
     text_content = strip_tags(html_content)

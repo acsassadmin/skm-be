@@ -1,4 +1,5 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
+
 from django.utils import timezone
 
 
@@ -38,7 +39,7 @@ def calculate_coupon_discount(coupon, subtotal: Decimal) -> Decimal:
     discount_value = Decimal(getattr(coupon, "discount_value", 0) or 0)
 
     if discount_type == "PERCENTAGE":
-        discount = (subtotal * discount_value / Decimal("100")).quantize(
+        discount = (subtotal * discount_value / Decimal(100)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
         max_discount = getattr(coupon, "max_discount_amount", None)

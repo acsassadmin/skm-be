@@ -1,19 +1,25 @@
-from django.db import models
-from django.utils.text import slugify
 import uuid
-from django.utils import timezone
 from decimal import Decimal
-from django.core.validators import MaxValueValidator, MinValueValidator
-from django.conf import settings
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
-User=get_user_model()
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.utils import timezone
+from django.utils.text import slugify
+
+User = get_user_model()
+
 
 class Category(models.Model):
     name = models.CharField(max_length=120, unique=True)
     slug = models.SlugField(max_length=140, unique=True, blank=True)
     parent = models.ForeignKey(
-        "self", on_delete=models.SET_NULL, null=True, blank=True, related_name="subcategories"
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="subcategories",
     )
     description = models.TextField(blank=True)
     image = models.ImageField(upload_to="categories/", blank=True, null=True)
@@ -32,13 +38,18 @@ class Category(models.Model):
     def __str__(self):
         return self.name
 
+
 class ProductType(models.Model):
-    name = models.CharField(max_length=500)  
+    name = models.CharField(max_length=500)
 
     def __str__(self):
         return self.name
+
+
 class Product(models.Model):
-    category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="products")
+    category = models.ForeignKey(
+        Category, on_delete=models.PROTECT, related_name="products"
+    )
     product_type = models.ForeignKey(
         ProductType,
         on_delete=models.PROTECT,
@@ -70,9 +81,9 @@ class Product(models.Model):
     low_stock_threshold = models.PositiveIntegerField(default=5)
     warranty_months = models.PositiveIntegerField(default=12)
     average_rating = models.DecimalField(
-    max_digits=3,
-    decimal_places=2,
-    default=Decimal("0.00"),
+        max_digits=3,
+        decimal_places=2,
+        default=Decimal("0.00"),
     )
     view_count = models.PositiveBigIntegerField(default=0)
     review_count = models.PositiveIntegerField(default=0)
@@ -108,7 +119,9 @@ class Product(models.Model):
 
 
 class ProductImage(models.Model):
-    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="images")
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="images"
+    )
     image = models.ImageField(upload_to="products/images/")
     alt_text = models.CharField(max_length=150, blank=True)
     is_primary = models.BooleanField(default=False)
@@ -120,16 +133,21 @@ class ProductImage(models.Model):
 
     def save(self, *args, **kwargs):
         if self.is_primary:
-            ProductImage.objects.filter(product=self.product, is_primary=True).exclude(pk=self.pk).update(is_primary=False)
+            ProductImage.objects.filter(product=self.product, is_primary=True).exclude(
+                pk=self.pk
+            ).update(is_primary=False)
         super().save(*args, **kwargs)
 
 
 class ProductVideo(models.Model):
-    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="videos")
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="videos"
+    )
     title = models.CharField(max_length=150)
     video_url = models.URLField(blank=True)
     video_file = models.FileField(upload_to="products/videos/", blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
 
 class Warranty(models.Model):
     class Status(models.TextChoices):
@@ -230,6 +248,7 @@ class WarrantyClaim(models.Model):
 
     def __str__(self):
         return f"{self.claim_number} ({self.warranty})"
+
 
 class InventoryLog(models.Model):
     """

@@ -1,11 +1,12 @@
 import secrets
 from datetime import timedelta
+
 from django.utils import timezone
 
 
 def generate_otp_code(length: int = 6) -> str:
     """Generate a cryptographically secure numeric OTP."""
-    upper_bound = 10 ** length
+    upper_bound = 10**length
     return f"{secrets.randbelow(upper_bound):0{length}d}"
 
 

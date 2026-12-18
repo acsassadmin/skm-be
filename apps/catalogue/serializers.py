@@ -1,14 +1,27 @@
-from rest_framework import serializers
-from .models import *
-from django.db import transaction
 import json
+
+from django.db import transaction
+from rest_framework import serializers
+
+from .models import *
+
 
 class CategorySerializer(serializers.ModelSerializer):
     parent_name = serializers.CharField(source="parent.name", read_only=True)
 
     class Meta:
         model = Category
-        fields = ["id", "name", "slug", "parent", "parent_name", "description", "image", "is_active", "created_at"]
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "parent",
+            "parent_name",
+            "description",
+            "image",
+            "is_active",
+            "created_at",
+        ]
         read_only_fields = ["id", "slug", "created_at"]
 
 
@@ -25,14 +38,19 @@ class ProductVideoSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         if not attrs.get("video_url") and not attrs.get("video_file"):
-            raise serializers.ValidationError("Provide either a video_url or a video_file.")
+            raise serializers.ValidationError(
+                "Provide either a video_url or a video_file."
+            )
         return attrs
+
 
 class ProductTypeSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductType
         fields = ["id", "name"]
         read_only_fields = ["id"]
+
+
 class ProductSerializer(serializers.ModelSerializer):
     # Read-only nested media & computed RBAC price
     images = ProductImageSerializer(many=True, read_only=True)
@@ -41,7 +59,9 @@ class ProductSerializer(serializers.ModelSerializer):
     applicable_price = serializers.SerializerMethodField()
 
     # Write-only nested media inputs (for form-data POST / PUT)
-    remove_thumbnail = serializers.BooleanField(write_only=True, required=False, default=False)
+    remove_thumbnail = serializers.BooleanField(
+        write_only=True, required=False, default=False
+    )
     uploaded_images = serializers.ListField(
         child=serializers.ImageField(),
         write_only=True,
@@ -88,45 +108,53 @@ class ProductSerializer(serializers.ModelSerializer):
     def get_applicable_price(self, obj):
         request = self.context.get("request")
         user = getattr(request, "user", None)
-        if user and user.is_authenticated and user.is_approved and user.has_role("DEALER"):
+        if (
+            user
+            and user.is_authenticated
+            and user.is_approved
+            and user.has_role("DEALER")
+        ):
             return str(obj.dealer_price)
         return str(obj.customer_price)
 
-   
     def to_representation(self, instance):
         data = super().to_representation(instance)
         specs = data.get("specifications")
         if isinstance(specs, dict):
-            data["specifications"] = [
-                {"key": k, "value": v} for k, v in specs.items()
-            ]
+            data["specifications"] = [{"key": k, "value": v} for k, v in specs.items()]
         return data
 
     def _attach_media(self, product, uploaded_images, uploaded_videos, video_urls):
         if uploaded_images:
             has_primary = product.images.filter(is_primary=True).exists()
-            ProductImage.objects.bulk_create([
-                ProductImage(
-                    product=product,
-                    image=img,
-                    is_primary=(not has_primary and idx == 0),
-                    # sort_order=idx,
-                    display_order=idx,
-                )
-                for idx, img in enumerate(uploaded_images)
-            ])
+            ProductImage.objects.bulk_create(
+                [
+                    ProductImage(
+                        product=product,
+                        image=img,
+                        is_primary=(not has_primary and idx == 0),
+                        # sort_order=idx,
+                        display_order=idx,
+                    )
+                    for idx, img in enumerate(uploaded_images)
+                ]
+            )
 
         if uploaded_videos:
-            ProductVideo.objects.bulk_create([
-                ProductVideo(product=product, video_file=vid)
-                for idx, vid in enumerate(uploaded_videos)
-            ])
+            ProductVideo.objects.bulk_create(
+                [
+                    ProductVideo(product=product, video_file=vid)
+                    for idx, vid in enumerate(uploaded_videos)
+                ]
+            )
 
         if video_urls:
-            ProductVideo.objects.bulk_create([
-                ProductVideo(product=product, video_url=url)
-                for idx, url in enumerate(video_urls)
-            ])
+            ProductVideo.objects.bulk_create(
+                [
+                    ProductVideo(product=product, video_url=url)
+                    for idx, url in enumerate(video_urls)
+                ]
+            )
 
     @transaction.atomic
     def create(self, validated_data):
@@ -158,12 +186,17 @@ class ProductSerializer(serializers.ModelSerializer):
         instance.save()
 
         if delete_image_ids:
-            ProductImage.objects.filter(product=instance, id__in=delete_image_ids).delete()
+            ProductImage.objects.filter(
+                product=instance, id__in=delete_image_ids
+            ).delete()
         if delete_video_ids:
-            ProductVideo.objects.filter(product=instance, id__in=delete_video_ids).delete()
+            ProductVideo.objects.filter(
+                product=instance, id__in=delete_video_ids
+            ).delete()
 
         self._attach_media(instance, uploaded_images, uploaded_videos, video_urls)
         return instance
+
 
 class WarrantySerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="product.name", read_only=True)
@@ -177,14 +210,16 @@ class WarrantySerializer(serializers.ModelSerializer):
     class Meta:
         model = Warranty
         fields = "__all__"
-        
+
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def validate(self, attrs):
         start_date = attrs.get("start_date", getattr(self.instance, "start_date", None))
         end_date = attrs.get("end_date", getattr(self.instance, "end_date", None))
         if start_date and end_date and end_date < start_date:
-            raise serializers.ValidationError("end_date cannot be earlier than start_date.")
+            raise serializers.ValidationError(
+                "end_date cannot be earlier than start_date."
+            )
         return attrs
 
 
@@ -201,7 +236,7 @@ class WarrantyClaimSerializer(serializers.ModelSerializer):
     class Meta:
         model = WarrantyClaim
         fields = "__all__"
-        
+
         read_only_fields = ["id", "claim_number", "reported_at"]
 
     def validate(self, attrs):
@@ -254,15 +289,21 @@ class StockAdjustmentInputSerializer(serializers.Serializer):
     product_id = serializers.IntegerField()
     transaction_type = serializers.ChoiceField(choices=ALLOWED_MANUAL_TYPES)
     quantity_change = serializers.IntegerField()
-    reference_id = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
-    notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    reference_id = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=""
+    )
+    notes = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default=""
+    )
 
     def validate(self, attrs):
         tx_type = attrs["transaction_type"]
         qty = attrs["quantity_change"]
 
         if qty == 0:
-            raise serializers.ValidationError({"quantity_change": "Quantity change cannot be zero."})
+            raise serializers.ValidationError(
+                {"quantity_change": "Quantity change cannot be zero."}
+            )
 
         if tx_type == InventoryLog.TransactionType.RESTOCK and qty < 0:
             raise serializers.ValidationError(
@@ -313,7 +354,7 @@ class ProductReviewSerializer(serializers.ModelSerializer):
         required=False,
     )
     user_name = serializers.CharField(source="user.full_name", read_only=True)
-    product_name = serializers.CharField(source = "product.name",read_only = True)
+    product_name = serializers.CharField(source="product.name", read_only=True)
 
     class Meta:
         model = ProductReview

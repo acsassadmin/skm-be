@@ -1,6 +1,6 @@
 # apps/core/schema.py
-from drf_spectacular.utils import extend_schema, OpenApiParameter
 from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 
 TYPE_MAP = {
     int: OpenApiTypes.INT,

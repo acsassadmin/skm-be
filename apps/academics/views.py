@@ -1,22 +1,21 @@
 import datetime
+
+from core.cache_constants import CacheKeys, CacheTTL
+from core.cache_hooks import CacheHook
+from core.schema import auto_schema
 from django.db.models import Count, Q
-from django.http import HttpResponse
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import IsAuthenticated,AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 
-from utils.permissions import HasModulePermission
-from core.cache_constants import CacheKeys,CacheTTL
-from core.cache_hooks import CacheHook
 from utils.pagination import StandardPagination
+from utils.permissions import HasModulePermission
 from utils.responses import error_response, success_response
-from core.schema import auto_schema
 
 from .models import *
 from .serializers import *
-
 
 MODULE_NAME = "College Partnerships"
 
@@ -24,10 +23,15 @@ MODULE_NAME = "College Partnerships"
 def _is_admin_user(user) -> bool:
     if not user or not user.is_authenticated:
         return False
-    return user.is_superuser or user.roles.filter(
-        code__in=["ADMIN", "SUPERUSER"],
-        is_active=True,
-    ).exists()
+    return (
+        user.is_superuser
+        or user.roles.filter(
+            code__in=["ADMIN", "SUPERUSER"],
+            is_active=True,
+        ).exists()
+    )
+
+
 class CollegeView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -104,7 +108,7 @@ class CollegeView(APIView):
 
         paginator = StandardPagination()
         page = paginator.paginate_queryset(queryset, request)
-        serializer = CollegeSerializer(page, many=True,context={"request":request})
+        serializer = CollegeSerializer(page, many=True, context={"request": request})
         return paginator.get_paginated_response(
             serializer.data,
             message="Partner colleges fetched successfully.",
@@ -198,6 +202,8 @@ class CollegeView(APIView):
         CacheHook.bump_version(CacheKeys.COLLEGES)
         CacheHook.bump_version(CacheKeys.COLLEGE_MOUS)
         return success_response(message="Partner college deleted successfully.")
+
+
 class CollegeMoUView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -391,7 +397,6 @@ def _is_academic_admin(user):
     return user.roles.filter(code__in=["ADMIN", "SUPERUSER"], is_active=True).exists()
 
 
-
 class AcademicEventView(APIView):
     """
     GET    /api/academics/events/         -> Public/Shared paginated list (or ?id=<id> single detail)
@@ -399,6 +404,7 @@ class AcademicEventView(APIView):
     PUT    /api/academics/events/?id=<id> -> Admin updates event
     DELETE /api/academics/events/?id=<id> -> Admin deletes (or deactivates if registrations exist)
     """
+
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_permissions(self):
@@ -409,7 +415,12 @@ class AcademicEventView(APIView):
             "PUT": "is_update",
             "DELETE": "is_delete",
         }
-        return [IsAuthenticated(), HasModulePermission.for_module("Academics", flag_map[self.request.method])(),]
+        return [
+            IsAuthenticated(),
+            HasModulePermission.for_module(
+                "Academics", flag_map[self.request.method]
+            )(),
+        ]
 
     @auto_schema(
         summary="List or retrieve FDP, Guest Lectures, and Workshops",
@@ -427,7 +438,9 @@ class AcademicEventView(APIView):
         response=AcademicEventSerializer,
         many=True,
     )
-    @CacheHook.cache_api_response(namespace=CacheKeys.ACADEMIC_EVENTS, timeout=CacheTTL.MEDIUM)
+    @CacheHook.cache_api_response(
+        namespace=CacheKeys.ACADEMIC_EVENTS, timeout=CacheTTL.MEDIUM
+    )
     def get(self, request):
         event_id = request.query_params.get("id")
         is_admin = _is_academic_admin(request.user)
@@ -437,7 +450,9 @@ class AcademicEventView(APIView):
             .annotate(
                 active_registrations_count=Count(
                     "registrations",
-                    filter=~Q(registrations__status=AcademicEventRegistration.RegistrationStatus.CANCELLED),
+                    filter=~Q(
+                        registrations__status=AcademicEventRegistration.RegistrationStatus.CANCELLED
+                    ),
                 )
             )
             .all()
@@ -445,7 +460,9 @@ class AcademicEventView(APIView):
 
         # Public/non-admin users only see active, non-draft events
         if not is_admin:
-            qs = qs.filter(is_active=True).exclude(status=AcademicEvent.EventStatus.DRAFT)
+            qs = qs.filter(is_active=True).exclude(
+                status=AcademicEvent.EventStatus.DRAFT
+            )
 
         if event_id:
             event = qs.filter(id=event_id).first()
@@ -488,7 +505,9 @@ class AcademicEventView(APIView):
 
         paginator = StandardPagination()
         page = paginator.paginate_queryset(qs, request)
-        serializer = AcademicEventSerializer(page, many=True, context={"request": request})
+        serializer = AcademicEventSerializer(
+            page, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(
             serializer.data,
             message="Academic events fetched successfully.",
@@ -500,7 +519,9 @@ class AcademicEventView(APIView):
         response=AcademicEventSerializer,
     )
     def post(self, request):
-        serializer = AcademicEventSerializer(data=request.data, context={"request": request})
+        serializer = AcademicEventSerializer(
+            data=request.data, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
             event = serializer.save(created_by=request.user)
@@ -543,7 +564,9 @@ class AcademicEventView(APIView):
 
         CacheHook.bump_version(CacheKeys.ACADEMIC_EVENTS)
         return success_response(
-            data=AcademicEventSerializer(updated_event, context={"request": request}).data,
+            data=AcademicEventSerializer(
+                updated_event, context={"request": request}
+            ).data,
             message="Academic event updated successfully.",
         )
 
@@ -576,13 +599,15 @@ class AcademicEventView(APIView):
         event.delete()
         CacheHook.bump_version(CacheKeys.ACADEMIC_EVENTS)
         return success_response(message="Academic event deleted successfully.")
-    
+
+
 class AcademicEventRegistrationView(APIView):
     """
     GET    /api/academics/event-registrations/         -> Role-scoped list (Admin / SPOC / Own) or ?id=<id>
     POST   /api/academics/event-registrations/         -> Register for an FDP / Guest Lecture (Public or Authenticated)
     DELETE /api/academics/event-registrations/?id=<id> -> Cancel registration (Owner or Admin)
     """
+
     parser_classes = [JSONParser, FormParser]
 
     def get_permissions(self):
@@ -613,7 +638,9 @@ class AcademicEventRegistrationView(APIView):
 
         if not is_admin:
             managed_colleges = list(
-                user.managed_colleges.filter(is_active=True).values_list("name", flat=True)
+                user.managed_colleges.filter(is_active=True).values_list(
+                    "name", flat=True
+                )
             )
             if managed_colleges:
                 college_q = Q()
@@ -674,7 +701,9 @@ class AcademicEventRegistrationView(APIView):
         serializer = AcademicEventRegistrationSerializer(data=request.data)
         try:
             serializer.is_valid(raise_exception=True)
-            linked_user = request.user if request.user and request.user.is_authenticated else None
+            linked_user = (
+                request.user if request.user and request.user.is_authenticated else None
+            )
             registration = serializer.save(user=linked_user)
         except ValidationError as e:
             return error_response(errors=e.detail, message="Registration failed.")
@@ -722,7 +751,7 @@ class AcademicEventRegistrationView(APIView):
 
         return success_response(message="Event registration cancelled successfully.")
 
-        
+
 class CampusEventRequestView(APIView):
     """
     GET    /api/academics/campus-requests/         -> Role-scoped list (Admin: all, SPOC/User: own) or ?id=<id>
@@ -730,13 +759,17 @@ class CampusEventRequestView(APIView):
     PUT    /api/academics/campus-requests/?id=<id> -> Admin reviews, approves, schedules (links AcademicEvent), or rejects
     DELETE /api/academics/campus-requests/?id=<id> -> Submitter (while PENDING) or Admin deletes request
     """
+
     parser_classes = [JSONParser, FormParser]
 
     def get_permissions(self):
         if self.request.method == "POST":
             return [AllowAny()]
         if self.request.method == "PUT":
-            return [IsAuthenticated(), HasModulePermission.for_module("Academics", "is_update")(),]
+            return [
+                IsAuthenticated(),
+                HasModulePermission.for_module("Academics", "is_update")(),
+            ]
         return [IsAuthenticated()]
 
     @auto_schema(
@@ -759,14 +792,20 @@ class CampusEventRequestView(APIView):
         user = request.user
         is_admin = _is_academic_admin(user)
 
-        qs = CampusEventRequest.objects.select_related("college", "requested_by", "linked_event").all()
+        qs = CampusEventRequest.objects.select_related(
+            "college", "requested_by", "linked_event"
+        ).all()
 
         if not is_admin:
             managed_college_ids = list(
-                user.managed_colleges.filter(is_active=True).values_list("id", flat=True)
+                user.managed_colleges.filter(is_active=True).values_list(
+                    "id", flat=True
+                )
             )
             managed_college_names = list(
-                user.managed_colleges.filter(is_active=True).values_list("name", flat=True)
+                user.managed_colleges.filter(is_active=True).values_list(
+                    "name", flat=True
+                )
             )
             scope_q = Q(requested_by=user) | Q(contact_email__iexact=user.email)
             if managed_college_ids:
@@ -824,7 +863,9 @@ class CampusEventRequestView(APIView):
         serializer = CampusEventRequestSerializer(data=request.data)
         try:
             serializer.is_valid(raise_exception=True)
-            user = request.user if request.user and request.user.is_authenticated else None
+            user = (
+                request.user if request.user and request.user.is_authenticated else None
+            )
 
             # Auto-link partner college if SPOC submits without explicitly passing college ID
             college = serializer.validated_data.get("college")
@@ -866,8 +907,12 @@ class CampusEventRequestView(APIView):
             return error_response(errors=e.detail, message="Validation failed.")
 
         new_status = serializer.validated_data["status"]
-        admin_remarks = serializer.validated_data.get("admin_remarks", campus_req.admin_remarks)
-        linked_event = serializer.validated_data.get("linked_event", campus_req.linked_event)
+        admin_remarks = serializer.validated_data.get(
+            "admin_remarks", campus_req.admin_remarks
+        )
+        linked_event = serializer.validated_data.get(
+            "linked_event", campus_req.linked_event
+        )
 
         # If an AcademicEvent is linked, automatically promote status to SCHEDULED unless explicitly rejected
         if linked_event and new_status == CampusEventRequest.RequestStatus.APPROVED:
@@ -912,14 +957,18 @@ class CampusEventRequestView(APIView):
                 status_code=status.HTTP_403_FORBIDDEN,
             )
 
-        if not is_admin and campus_req.status != CampusEventRequest.RequestStatus.PENDING:
+        if (
+            not is_admin
+            and campus_req.status != CampusEventRequest.RequestStatus.PENDING
+        ):
             return error_response(
                 message="Only pending requests can be deleted by the submitter."
             )
 
         campus_req.delete()
         return success_response(message="Campus event request deleted successfully.")
-    
+
+
 class GovtTrainingProgrammeView(APIView):
     """
     GET    /api/academics/govt-programmes/         -> Public paginated list (or ?id=<id> single detail)
@@ -927,6 +976,7 @@ class GovtTrainingProgrammeView(APIView):
     PUT    /api/academics/govt-programmes/?id=<id> -> Admin updates programme details / brochure / status
     DELETE /api/academics/govt-programmes/?id=<id> -> Admin deletes programme
     """
+
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_permissions(self):
@@ -937,7 +987,12 @@ class GovtTrainingProgrammeView(APIView):
             "PUT": "is_update",
             "DELETE": "is_delete",
         }
-        return [IsAuthenticated(), HasModulePermission.for_module("Academics", flag_map[self.request.method])(),]
+        return [
+            IsAuthenticated(),
+            HasModulePermission.for_module(
+                "Academics", flag_map[self.request.method]
+            )(),
+        ]
 
     @auto_schema(
         summary="List or retrieve Government Training Programme information",
@@ -955,7 +1010,9 @@ class GovtTrainingProgrammeView(APIView):
         response=GovtTrainingProgrammeSerializer,
         many=True,
     )
-    @CacheHook.cache_api_response(namespace=CacheKeys.GOVT_PROGRAMMES, timeout=CacheTTL.LONG)
+    @CacheHook.cache_api_response(
+        namespace=CacheKeys.GOVT_PROGRAMMES, timeout=CacheTTL.LONG
+    )
     def get(self, request):
         prog_id = request.query_params.get("id")
         is_admin = _is_academic_admin(request.user)
@@ -973,7 +1030,9 @@ class GovtTrainingProgrammeView(APIView):
                     status_code=status.HTTP_404_NOT_FOUND,
                 )
             return success_response(
-                data=GovtTrainingProgrammeSerializer(programme, context={"request": request}).data,
+                data=GovtTrainingProgrammeSerializer(
+                    programme, context={"request": request}
+                ).data,
                 message="Government training programme fetched successfully.",
             )
 
@@ -1008,7 +1067,9 @@ class GovtTrainingProgrammeView(APIView):
 
         paginator = StandardPagination()
         page = paginator.paginate_queryset(qs, request)
-        serializer = GovtTrainingProgrammeSerializer(page, many=True, context={"request": request})
+        serializer = GovtTrainingProgrammeSerializer(
+            page, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(
             serializer.data,
             message="Government training programmes fetched successfully.",
@@ -1020,7 +1081,9 @@ class GovtTrainingProgrammeView(APIView):
         response=GovtTrainingProgrammeSerializer,
     )
     def post(self, request):
-        serializer = GovtTrainingProgrammeSerializer(data=request.data, context={"request": request})
+        serializer = GovtTrainingProgrammeSerializer(
+            data=request.data, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
             programme = serializer.save(created_by=request.user)
@@ -1029,7 +1092,9 @@ class GovtTrainingProgrammeView(APIView):
 
         CacheHook.bump_version(CacheKeys.GOVT_PROGRAMMES)
         return success_response(
-            data=GovtTrainingProgrammeSerializer(programme, context={"request": request}).data,
+            data=GovtTrainingProgrammeSerializer(
+                programme, context={"request": request}
+            ).data,
             message="Government training programme published successfully.",
             status_code=status.HTTP_201_CREATED,
         )
@@ -1063,7 +1128,9 @@ class GovtTrainingProgrammeView(APIView):
 
         CacheHook.bump_version(CacheKeys.GOVT_PROGRAMMES)
         return success_response(
-            data=GovtTrainingProgrammeSerializer(updated_prog, context={"request": request}).data,
+            data=GovtTrainingProgrammeSerializer(
+                updated_prog, context={"request": request}
+            ).data,
             message="Government training programme updated successfully.",
         )
 
@@ -1085,4 +1152,6 @@ class GovtTrainingProgrammeView(APIView):
 
         programme.delete()
         CacheHook.bump_version(CacheKeys.GOVT_PROGRAMMES)
-        return success_response(message="Government training programme deleted successfully.")
+        return success_response(
+            message="Government training programme deleted successfully."
+        )

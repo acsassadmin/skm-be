@@ -1,11 +1,11 @@
 import datetime
 import io
 import re
-import openpyxl
-from openpyxl.styles import Alignment, Font, PatternFill
-from django.db import transaction
 
+import openpyxl
 from accounts.models import Role, StudentProfile, User
+from django.db import transaction
+from openpyxl.styles import Alignment, Font, PatternFill
 
 TEMPLATE_HEADERS = [
     "full_name*",
@@ -47,6 +47,7 @@ SAMPLE_ROW = [
     "Embedded Systems & IoT",
 ]
 
+
 def generate_student_import_template() -> io.BytesIO:
     wb = openpyxl.Workbook()
 
@@ -54,7 +55,9 @@ def generate_student_import_template() -> io.BytesIO:
     ws = wb.active
     ws.title = "Students_Template"
 
-    header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+    header_fill = PatternFill(
+        start_color="1E3A8A", end_color="1E3A8A", fill_type="solid"
+    )
     header_font = Font(color="FFFFFF", bold=True)
 
     for col_idx, header in enumerate(TEMPLATE_HEADERS, start=1):
@@ -62,7 +65,9 @@ def generate_student_import_template() -> io.BytesIO:
         cell.fill = header_fill
         cell.font = header_font
         cell.alignment = Alignment(horizontal="center", vertical="center")
-        ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = max(len(header) + 6, 18)
+        ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = max(
+            len(header) + 6, 18
+        )
 
     for col_idx, val in enumerate(SAMPLE_ROW, start=1):
         ws.cell(row=2, column=col_idx, value=val)
@@ -79,10 +84,18 @@ def generate_student_import_template() -> io.BytesIO:
         ("degree*", "Yes", "Degree program (e.g. B.E., B.Tech, B.Sc, M.E., MCA)"),
         ("course*", "Yes", "Department / Branch (e.g. ECE, EEE, CSE, Mechanical)"),
         ("year_of_completion*", "Yes", "4-digit graduation year (e.g. 2026)"),
-        ("roll_number", "Recommended", "College roll/register number (used to generate default password SKM@<roll_number>)"),
+        (
+            "roll_number",
+            "Recommended",
+            "College roll/register number (used to generate default password SKM@<roll_number>)",
+        ),
         ("gender", "No", "MALE, FEMALE, or OTHER"),
         ("date_of_birth", "No", "YYYY-MM-DD (e.g. 2004-08-15)"),
-        ("city / state / pincode / address", "No", "Optional residential location details"),
+        (
+            "city / state / pincode / address",
+            "No",
+            "Optional residential location details",
+        ),
         ("skills", "No", "Comma-separated technical skills"),
         ("domain_interest", "No", "Area of interest (e.g. IoT, Robotics, VLSI, AI/ML)"),
     ]
@@ -98,12 +111,14 @@ def generate_student_import_template() -> io.BytesIO:
     buffer.seek(0)
     return buffer
 
+
 def _clean_str(value) -> str:
     if value is None:
         return ""
     if isinstance(value, float) and value.is_integer():
         return str(int(value)).strip()
     return str(value).strip()
+
 
 def _parse_dob(value):
     if value in (None, ""):
@@ -120,6 +135,7 @@ def _parse_dob(value):
             continue
     raise ValueError(f"Invalid date_of_birth '{raw}'. Use YYYY-MM-DD.")
 
+
 def _build_default_password(roll_number: str, phone: str) -> str:
     clean_roll = re.sub(r"[^A-Za-z0-9]", "", roll_number or "")
     if clean_roll:
@@ -128,18 +144,30 @@ def _build_default_password(roll_number: str, phone: str) -> str:
     suffix = clean_phone[-4:] if len(clean_phone) >= 4 else "2026"
     return f"SKM@{suffix}"
 
-def import_students_from_excel(file_obj, forced_college_name: str = "", default_college_name: str = "") -> dict:
+
+def import_students_from_excel(
+    file_obj, forced_college_name: str = "", default_college_name: str = ""
+) -> dict:
     wb = openpyxl.load_workbook(file_obj, data_only=True)
     ws = wb["Students_Template"] if "Students_Template" in wb.sheetnames else wb.active
 
     raw_headers = [_clean_str(cell.value).rstrip("*").lower() for cell in ws[1]]
-    required_cols = {"full_name", "email", "phone", "degree", "course", "year_of_completion"}
+    required_cols = {
+        "full_name",
+        "email",
+        "phone",
+        "degree",
+        "course",
+        "year_of_completion",
+    }
     if not default_college_name and not forced_college_name:
         required_cols.add("college_name")
 
     missing_cols = required_cols - set(raw_headers)
     if missing_cols:
-        raise ValueError(f"Missing required Excel columns: {', '.join(sorted(missing_cols))}")
+        raise ValueError(
+            f"Missing required Excel columns: {', '.join(sorted(missing_cols))}"
+        )
 
     student_role, _ = Role.objects.get_or_create(
         code="STUDENT",
@@ -151,7 +179,9 @@ def import_students_from_excel(file_obj, forced_college_name: str = "", default_
     errors = []
     credentials = []
 
-    for row_num, row_values in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+    for row_num, row_values in enumerate(
+        ws.iter_rows(min_row=2, values_only=True), start=2
+    ):
         if not any(row_values):
             continue
 
@@ -162,7 +192,9 @@ def import_students_from_excel(file_obj, forced_college_name: str = "", default_
         if forced_college_name:
             college_name = forced_college_name.strip()
         else:
-            college_name = _clean_str(row_data.get("college_name")) or default_college_name.strip()
+            college_name = (
+                _clean_str(row_data.get("college_name")) or default_college_name.strip()
+            )
 
         degree = _clean_str(row_data.get("degree"))
         course = _clean_str(row_data.get("course"))
@@ -197,7 +229,9 @@ def import_students_from_excel(file_obj, forced_college_name: str = "", default_
             dob = None
 
         if row_errors:
-            errors.append({"row": row_num, "email": email or None, "errors": row_errors})
+            errors.append(
+                {"row": row_num, "email": email or None, "errors": row_errors}
+            )
             continue
 
         try:

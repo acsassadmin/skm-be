@@ -2,7 +2,6 @@ from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.utils import timezone
 from django.utils.text import slugify
-import uuid
 
 
 class Role(models.Model):
@@ -11,11 +10,12 @@ class Role(models.Model):
     Initial seeded codes: ADMIN, CUSTOMER, DEALER, STUDENT, FACULTY
     Future phase codes: FREELANCER, CONTENT_MANAGER, etc.
     """
-    name = models.CharField(max_length=50, unique=True)         
-    code = models.SlugField(max_length=50, unique=True,blank=True)         
+
+    name = models.CharField(max_length=50, unique=True)
+    code = models.SlugField(max_length=50, unique=True, blank=True)
     description = models.TextField(blank=True)
-    requires_approval = models.BooleanField(default=False)      
-    is_self_registerable = models.BooleanField(default=True) 
+    requires_approval = models.BooleanField(default=False)
+    is_self_registerable = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -29,36 +29,42 @@ class Role(models.Model):
     def __str__(self):
         return f"{self.name} ({self.code})"
 
+
 class Module(models.Model):
-    name=models.CharField(max_length=100)
-    navigate_route=models.CharField(max_length=150,null=True,blank=True)
+    name = models.CharField(max_length=100)
+    navigate_route = models.CharField(max_length=150, null=True, blank=True)
     is_active = models.BooleanField(default=True)
-    
+
     def __str__(self):
         return f"{self.name}-{self.navigate_route}"
-    
+
+
 class RoleModulePermission(models.Model):
-    
-    role = models.ForeignKey(Role, on_delete=models.CASCADE, related_name="module_permissions")
-    module = models.ForeignKey(Module, on_delete=models.CASCADE, related_name="role_permissions")
-    
+    role = models.ForeignKey(
+        Role, on_delete=models.CASCADE, related_name="module_permissions"
+    )
+    module = models.ForeignKey(
+        Module, on_delete=models.CASCADE, related_name="role_permissions"
+    )
+
     is_view = models.BooleanField(default=True)
-    is_upload = models.BooleanField(default=False)    
-    is_update = models.BooleanField(default=False)    
+    is_upload = models.BooleanField(default=False)
+    is_update = models.BooleanField(default=False)
     is_delete = models.BooleanField(default=False)
-    is_download = models.BooleanField(default=False)  
+    is_download = models.BooleanField(default=False)
 
     class Meta:
         unique_together = ("role", "module")
 
     def __str__(self):
         return f"{self.role.code} -> {self.module.name}"
-    
+
+
 class User(AbstractUser):
     email = models.EmailField(unique=True)
     phone = models.CharField(max_length=15, blank=True, db_index=True)
     full_name = models.CharField(max_length=150)
-    photo = models.ImageField(upload_to="users/photos/", null=True, blank=True) 
+    photo = models.ImageField(upload_to="users/photos/", null=True, blank=True)
 
     # Dynamic Role Link (supports multiple roles per user)
     roles = models.ManyToManyField(Role, related_name="users", blank=True)
@@ -81,7 +87,8 @@ class User(AbstractUser):
 
     def __str__(self):
         return self.email
-    
+
+
 class OTPVerification(models.Model):
     class Channel(models.TextChoices):
         EMAIL = "EMAIL", "Email"
@@ -93,8 +100,12 @@ class OTPVerification(models.Model):
         RESET_PASSWORD = "RESET_PASSWORD", "Reset Password"
 
     target = models.CharField(max_length=255, db_index=True)  # Email or Phone
-    channel = models.CharField(max_length=10, choices=Channel.choices, default=Channel.EMAIL)
-    purpose = models.CharField(max_length=20, choices=Purpose.choices, default=Purpose.REGISTER)
+    channel = models.CharField(
+        max_length=10, choices=Channel.choices, default=Channel.EMAIL
+    )
+    purpose = models.CharField(
+        max_length=20, choices=Purpose.choices, default=Purpose.REGISTER
+    )
     otp_code = models.CharField(max_length=6)
     is_used = models.BooleanField(default=False)
     expires_at = models.DateTimeField()
@@ -105,7 +116,8 @@ class OTPVerification(models.Model):
 
     def __str__(self):
         return f"{self.target} - {self.purpose} ({self.otp_code})"
-    
+
+
 class UserAddress(models.Model):
     """Saved shipping/billing addresses & optional GSTIN for Customers & Dealers."""
 
@@ -137,14 +149,15 @@ class UserAddress(models.Model):
         if self.gstin:
             self.gstin = self.gstin.upper().strip()
         if self.is_default:
-            UserAddress.objects.filter(user=self.user, is_default=True).exclude(pk=self.pk).update(
-                is_default=False
-            )
+            UserAddress.objects.filter(user=self.user, is_default=True).exclude(
+                pk=self.pk
+            ).update(is_default=False)
         super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.full_name} - {self.city} ({self.user.email})"
-    
+
+
 class StudentProfile(models.Model):
     class Gender(models.TextChoices):
         MALE = "MALE", "Male"
@@ -165,9 +178,7 @@ class StudentProfile(models.Model):
 
     # Personal & Location Details
     date_of_birth = models.DateField(null=True, blank=True)
-    gender = models.CharField(
-        max_length=10, choices=Gender.choices, blank=True
-    )
+    gender = models.CharField(max_length=10, choices=Gender.choices, blank=True)
     address = models.TextField()
     city = models.CharField(max_length=100)
     state = models.CharField(max_length=100)
@@ -175,14 +186,19 @@ class StudentProfile(models.Model):
 
     # Career & Portfolio Details
     resume = models.FileField(upload_to="students/resumes/")
-    skills = models.TextField(blank=True, help_text="Comma-separated skills e.g. Python, Django, React")
-    domain_interest = models.CharField(max_length=150, blank=True) 
+    skills = models.TextField(
+        blank=True, help_text="Comma-separated skills e.g. Python, Django, React"
+    )
+    domain_interest = models.CharField(max_length=150, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return f"{self.user.full_name} - {self.college_name} ({self.year_of_completion})"
+        return (
+            f"{self.user.full_name} - {self.college_name} ({self.year_of_completion})"
+        )
+
 
 class FacultyProfile(models.Model):
     class Gender(models.TextChoices):
@@ -208,7 +224,9 @@ class FacultyProfile(models.Model):
     university_name = models.CharField(max_length=255, blank=True)
     department = models.CharField(max_length=150)
     designation = models.CharField(
-        max_length=30, choices=Designation.choices, default=Designation.ASSISTANT_PROFESSOR
+        max_length=30,
+        choices=Designation.choices,
+        default=Designation.ASSISTANT_PROFESSOR,
     )
     employee_id = models.CharField(max_length=50, blank=True)
     highest_qualification = models.CharField(max_length=100)
@@ -226,4 +244,3 @@ class FacultyProfile(models.Model):
 
     def __str__(self):
         return f"{self.user.full_name} ({self.get_designation_display()}) - {self.college_name}"
-

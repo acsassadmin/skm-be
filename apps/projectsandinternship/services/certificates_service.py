@@ -1,9 +1,9 @@
 import io
 import os
-from django.conf import settings
+
 from django.core.files.base import ContentFile
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import (
@@ -100,7 +100,9 @@ def build_internship_certificate_pdf(
     college_name = student_profile.college_name if student_profile else ""
     roll_number = student_profile.roll_number if student_profile else ""
     program_title = reg.program.title if reg.program else reg.custom_domain
-    mentor_name = reg.assigned_mentor.name if reg.assigned_mentor else "Program Coordinator"
+    mentor_name = (
+        reg.assigned_mentor.name if reg.assigned_mentor else "Program Coordinator"
+    )
     mentor_designation = (
         reg.assigned_mentor.designation
         if (reg.assigned_mentor and reg.assigned_mentor.designation)
@@ -318,7 +320,7 @@ def build_internship_certificate_pdf(
             ]
         )
     )
-    
+
     student_uid = student_profile.id if student_profile else user.id
     details_block = Paragraph(
         f"<b>Certificate No:</b> {certificate.certificate_number}<br/>"
@@ -338,9 +340,9 @@ def build_internship_certificate_pdf(
                     sign_style,
                 ),
                 Paragraph(
-                    f"__________________________<br/>"
-                    f"<b>Program Director</b><br/>"
-                    f"<font size='8' color='#64748B'>Authorized Signatory</font>",
+                    "__________________________<br/>"
+                    "<b>Program Director</b><br/>"
+                    "<font size='8' color='#64748B'>Authorized Signatory</font>",
                     sign_style,
                 ),
             ]
@@ -385,4 +387,3 @@ def build_internship_certificate_pdf(
     )
     certificate.save()
     return certificate
-

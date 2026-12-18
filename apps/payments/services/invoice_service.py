@@ -1,34 +1,60 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO
+
 from django.db import transaction as db_transaction
 from django.utils import timezone
-from rest_framework.exceptions import ValidationError
-
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-
 from payments.models import Invoice, InvoiceConfiguration
-
-
-from decimal import Decimal, ROUND_HALF_UP
-from io import BytesIO
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import (
+    HRFlowable,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+from rest_framework.exceptions import ValidationError
 
 
 def _amount_in_words(amount: Decimal) -> str:
     """Converts a Decimal INR amount into Indian currency words (e.g., Rupees One Thousand Only)."""
     ones = [
-        "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
-        "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
-        "Seventeen", "Eighteen", "Nineteen",
+        "",
+        "One",
+        "Two",
+        "Three",
+        "Four",
+        "Five",
+        "Six",
+        "Seven",
+        "Eight",
+        "Nine",
+        "Ten",
+        "Eleven",
+        "Twelve",
+        "Thirteen",
+        "Fourteen",
+        "Fifteen",
+        "Sixteen",
+        "Seventeen",
+        "Eighteen",
+        "Nineteen",
     ]
-    tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eightieth", "Ninety"]
+    tens = [
+        "",
+        "",
+        "Twenty",
+        "Thirty",
+        "Forty",
+        "Fifty",
+        "Sixty",
+        "Seventy",
+        "Eightieth",
+        "Ninety",
+    ]
     tens[8] = "Eighty"
 
     def two_digits(n):
@@ -92,10 +118,14 @@ class InvoiceService:
             return existing
 
         if not transaction:
-            raise ValidationError("A verified payment transaction is required to generate an invoice.")
+            raise ValidationError(
+                "A verified payment transaction is required to generate an invoice."
+            )
 
         with db_transaction.atomic():
-            config = InvoiceConfiguration.objects.select_for_update().get_or_create(id=1)[0]
+            config = InvoiceConfiguration.objects.select_for_update().get_or_create(
+                id=1
+            )[0]
             existing = Invoice.objects.filter(order=order).first()
             if existing:
                 return existing
@@ -103,11 +133,15 @@ class InvoiceService:
             use_gst = bool(is_gst)
 
             if use_gst:
-                invoice_number = f"{config.gst_invoice_prefix}{config.gst_next_sequence:04d}"
+                invoice_number = (
+                    f"{config.gst_invoice_prefix}{config.gst_next_sequence:04d}"
+                )
                 config.gst_next_sequence += 1
                 tax_data = cls._calculate_gst_split(order, config.company_state)
             else:
-                invoice_number = f"{config.non_gst_invoice_prefix}{config.non_gst_next_sequence:04d}"
+                invoice_number = (
+                    f"{config.non_gst_invoice_prefix}{config.non_gst_next_sequence:04d}"
+                )
                 config.non_gst_next_sequence += 1
                 tax_data = {
                     "subtotal": order.total_amount,
@@ -138,7 +172,9 @@ class InvoiceService:
 
     @staticmethod
     def _calculate_gst_split(order, seller_state: str) -> dict:
-        is_intrastate = order.shipping_state.strip().lower() == seller_state.strip().lower()
+        is_intrastate = (
+            order.shipping_state.strip().lower() == seller_state.strip().lower()
+        )
         subtotal = Decimal("0.00")
         total_tax = Decimal("0.00")
         total_cgst = Decimal("0.00")
@@ -150,8 +186,10 @@ class InvoiceService:
             rate = item.gst_rate or Decimal("0.00")
 
             if rate > 0:
-                divisor = Decimal("1") + (rate / Decimal("100"))
-                base = (paid_line / divisor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                divisor = Decimal(1) + (rate / Decimal(100))
+                base = (paid_line / divisor).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
                 tax = paid_line - base
             else:
                 base = paid_line
@@ -161,9 +199,11 @@ class InvoiceService:
             total_tax += tax
 
             if is_intrastate:
-                half = (tax / Decimal("2")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                half = (tax / Decimal(2)).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
                 total_cgst += half
-                total_sgst += (tax - half)
+                total_sgst += tax - half
             else:
                 total_igst += tax
 
@@ -180,7 +220,9 @@ class InvoiceService:
         config = cls.get_config()
         order = invoice.order
         is_gst = invoice.is_gst
-        is_intrastate = order.shipping_state.strip().lower() == config.company_state.strip().lower()
+        is_intrastate = (
+            order.shipping_state.strip().lower() == config.company_state.strip().lower()
+        )
 
         buffer = BytesIO()
         # A4 width = 595.27 pt -> with 32pt left/right margins, usable width = 531 pt
@@ -203,35 +245,66 @@ class InvoiceService:
 
         base_styles = getSampleStyleSheet()
         style_company = ParagraphStyle(
-            "CompanyTitle", parent=base_styles["Normal"], fontName="Helvetica-Bold",
-            fontSize=15, leading=19, textColor=primary_color
+            "CompanyTitle",
+            parent=base_styles["Normal"],
+            fontName="Helvetica-Bold",
+            fontSize=15,
+            leading=19,
+            textColor=primary_color,
         )
         style_doc_badge = ParagraphStyle(
-            "DocBadge", parent=base_styles["Normal"], fontName="Helvetica-Bold",
-            fontSize=14, leading=18, textColor=accent_color, alignment=TA_RIGHT
+            "DocBadge",
+            parent=base_styles["Normal"],
+            fontName="Helvetica-Bold",
+            fontSize=14,
+            leading=18,
+            textColor=accent_color,
+            alignment=TA_RIGHT,
         )
         style_normal = ParagraphStyle(
-            "BodyText", parent=base_styles["Normal"], fontName="Helvetica",
-            fontSize=8.5, leading=12.5, textColor=primary_color
+            "BodyText",
+            parent=base_styles["Normal"],
+            fontName="Helvetica",
+            fontSize=8.5,
+            leading=12.5,
+            textColor=primary_color,
         )
         style_muted = ParagraphStyle(
-            "MutedText", parent=base_styles["Normal"], fontName="Helvetica",
-            fontSize=8, leading=11.5, textColor=muted_text
+            "MutedText",
+            parent=base_styles["Normal"],
+            fontName="Helvetica",
+            fontSize=8,
+            leading=11.5,
+            textColor=muted_text,
         )
         style_section_hdr = ParagraphStyle(
-            "SectionHdr", parent=base_styles["Normal"], fontName="Helvetica-Bold",
-            fontSize=8, leading=11, textColor=accent_color
+            "SectionHdr",
+            parent=base_styles["Normal"],
+            fontName="Helvetica-Bold",
+            fontSize=8,
+            leading=11,
+            textColor=accent_color,
         )
         style_right = ParagraphStyle(
             "RightText", parent=style_normal, alignment=TA_RIGHT
         )
         style_grand_total = ParagraphStyle(
-            "GrandTotal", parent=base_styles["Normal"], fontName="Helvetica-Bold",
-            fontSize=10, leading=14, textColor=colors.white, alignment=TA_RIGHT
+            "GrandTotal",
+            parent=base_styles["Normal"],
+            fontName="Helvetica-Bold",
+            fontSize=10,
+            leading=14,
+            textColor=colors.white,
+            alignment=TA_RIGHT,
         )
         style_grand_label = ParagraphStyle(
-            "GrandLabel", parent=base_styles["Normal"], fontName="Helvetica-Bold",
-            fontSize=10, leading=14, textColor=colors.white, alignment=TA_LEFT
+            "GrandLabel",
+            parent=base_styles["Normal"],
+            fontName="Helvetica-Bold",
+            fontSize=10,
+            leading=14,
+            textColor=colors.white,
+            alignment=TA_LEFT,
         )
 
         elements = []
@@ -253,7 +326,10 @@ class InvoiceService:
             [
                 [
                     Paragraph(config.company_name, style_company),
-                    Paragraph(f"{doc_title}<br/><font size='8' color='#64748B'>{sub_badge}</font>", style_doc_badge),
+                    Paragraph(
+                        f"{doc_title}<br/><font size='8' color='#64748B'>{sub_badge}</font>",
+                        style_doc_badge,
+                    ),
                 ],
                 [
                     Paragraph(seller_details, style_muted),
@@ -262,15 +338,21 @@ class InvoiceService:
             ],
             colWidths=[331, 200],
         )
-        header_table.setStyle(TableStyle([
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 0),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-        ]))
+        header_table.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
         elements.append(header_table)
         elements.append(Spacer(1, 6))
-        elements.append(HRFlowable(width="100%", thickness=1.5, color=accent_color, spaceAfter=10))
+        elements.append(
+            HRFlowable(width="100%", thickness=1.5, color=accent_color, spaceAfter=10)
+        )
 
         # ---------------------------------------------------------
         # 2. BILLING & INVOICE METADATA CARD (2-Column Boxed Grid)
@@ -286,39 +368,83 @@ class InvoiceService:
             buyer_lines.append(f"<b>GSTIN:</b> {invoice.buyer_gstin}")
 
         meta_rows = [
-            [Paragraph("<b>Invoice No</b>", style_normal), Paragraph(f": {invoice.invoice_number}", style_normal)],
-            [Paragraph("<b>Invoice Date</b>", style_normal), Paragraph(f": {invoice.generated_at.strftime('%d %b %Y')}", style_normal)],
-            [Paragraph("<b>Order No</b>", style_normal), Paragraph(f": {order.order_number}", style_normal)],
-            [Paragraph("<b>Transaction ID</b>", style_normal), Paragraph(f": {invoice.transaction.transaction_number}", style_normal)],
-            [Paragraph("<b>Payment Status</b>", style_normal), Paragraph(": PAID", style_normal)],
+            [
+                Paragraph("<b>Invoice No</b>", style_normal),
+                Paragraph(f": {invoice.invoice_number}", style_normal),
+            ],
+            [
+                Paragraph("<b>Invoice Date</b>", style_normal),
+                Paragraph(
+                    f": {invoice.generated_at.strftime('%d %b %Y')}", style_normal
+                ),
+            ],
+            [
+                Paragraph("<b>Order No</b>", style_normal),
+                Paragraph(f": {order.order_number}", style_normal),
+            ],
+            [
+                Paragraph("<b>Transaction ID</b>", style_normal),
+                Paragraph(f": {invoice.transaction.transaction_number}", style_normal),
+            ],
+            [
+                Paragraph("<b>Payment Status</b>", style_normal),
+                Paragraph(": PAID", style_normal),
+            ],
         ]
         if is_gst:
             meta_rows.append(
-                [Paragraph("<b>Place of Supply</b>", style_normal), Paragraph(f": {order.shipping_state}", style_normal)]
+                [
+                    Paragraph("<b>Place of Supply</b>", style_normal),
+                    Paragraph(f": {order.shipping_state}", style_normal),
+                ]
             )
 
         # Right column: Structured key-value table for crisp straight alignment
         meta_rows = [
-            [Paragraph("<b>Invoice No</b>", style_normal), Paragraph(f": {invoice.invoice_number}", style_normal)],
-            [Paragraph("<b>Invoice Date</b>", style_normal), Paragraph(f": {invoice.generated_at.strftime('%d %b %Y')}", style_normal)],
-            [Paragraph("<b>Order No</b>", style_normal), Paragraph(f": {order.order_number}", style_normal)],
-            [Paragraph("<b>Transaction ID</b>", style_normal), Paragraph(f": {invoice.transaction.transaction_number}", style_normal)],
-            [Paragraph("<b>Payment Status</b>", style_normal), Paragraph(": PAID", style_normal)],
+            [
+                Paragraph("<b>Invoice No</b>", style_normal),
+                Paragraph(f": {invoice.invoice_number}", style_normal),
+            ],
+            [
+                Paragraph("<b>Invoice Date</b>", style_normal),
+                Paragraph(
+                    f": {invoice.generated_at.strftime('%d %b %Y')}", style_normal
+                ),
+            ],
+            [
+                Paragraph("<b>Order No</b>", style_normal),
+                Paragraph(f": {order.order_number}", style_normal),
+            ],
+            [
+                Paragraph("<b>Transaction ID</b>", style_normal),
+                Paragraph(f": {invoice.transaction.transaction_number}", style_normal),
+            ],
+            [
+                Paragraph("<b>Payment Status</b>", style_normal),
+                Paragraph(": PAID", style_normal),
+            ],
         ]
         if is_gst:
             meta_rows.append(
-                [Paragraph("<b>Place of Supply</b>", style_normal), Paragraph(f": {order.shipping_state}", style_normal)]
+                [
+                    Paragraph("<b>Place of Supply</b>", style_normal),
+                    Paragraph(f": {order.shipping_state}", style_normal),
+                ]
             )
 
         # Total width = 240 pt (fits cleanly inside the 256 pt right cell with 8pt left/right padding)
         meta_subtable = Table(meta_rows, colWidths=(82, 158))
-        meta_subtable.setStyle(TableStyle([
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 0),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-            ("TOPPADDING", (0, 0), (-1, -1), 1),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
-        ]))
+        meta_subtable.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                    ("TOPPADDING", (0, 0), (-1, -1), 1),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+                ]
+            )
+        )
 
         info_table = Table(
             [
@@ -333,17 +459,21 @@ class InvoiceService:
             ],
             colWidths=(275, 256),
         )
-        info_table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), light_bg),
-            ("BOX", (0, 0), (-1, -1), 0.75, border_color),
-            ("LINEAFTER", (0, 0), (0, -1), 0.75, border_color),
-            ("LINEBELOW", (0, 0), (-1, 0), 0.5, border_color),
-            ("TOPPADDING", (0, 0), (-1, -1), 6),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-            ("LEFTPADDING", (0, 0), (-1, -1), 8),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ]))
+        info_table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, -1), light_bg),
+                    ("BOX", (0, 0), (-1, -1), 0.75, border_color),
+                    ("LINEAFTER", (0, 0), (0, -1), 0.75, border_color),
+                    ("LINEBELOW", (0, 0), (-1, 0), 0.5, border_color),
+                    ("TOPPADDING", (0, 0), (-1, -1), 6),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ]
+            )
+        )
         elements.append(info_table)
         elements.append(Spacer(1, 14))
 
@@ -352,10 +482,27 @@ class InvoiceService:
         # ---------------------------------------------------------
         if is_gst:
             if is_intrastate:
-                headers = ["#", "Item Description", "HSN", "Qty", "Taxable", "CGST", "SGST", "Total"]
+                headers = [
+                    "#",
+                    "Item Description",
+                    "HSN",
+                    "Qty",
+                    "Taxable",
+                    "CGST",
+                    "SGST",
+                    "Total",
+                ]
                 col_widths = [24, 172, 50, 32, 65, 62, 62, 64]
             else:
-                headers = ["#", "Item Description", "HSN", "Qty", "Taxable", "IGST", "Total"]
+                headers = [
+                    "#",
+                    "Item Description",
+                    "HSN",
+                    "Qty",
+                    "Taxable",
+                    "IGST",
+                    "Total",
+                ]
                 col_widths = [24, 204, 55, 35, 70, 75, 68]
         else:
             headers = ["#", "Item Description", "SKU", "Qty", "Unit Price", "Total"]
@@ -365,7 +512,7 @@ class InvoiceService:
         for idx, item in enumerate(order.items.all(), start=1):
             paid_line = item.line_total or (item.unit_price * item.quantity)
             item_desc = Paragraph(f"<b>{item.product_name}</b>", style_normal)
-            
+
             hsn_value = (
                 getattr(item, "hsn_code", "")
                 or getattr(getattr(item, "product", None), "hsn_code", "")
@@ -376,31 +523,56 @@ class InvoiceService:
             if is_gst:
                 rate = item.gst_rate or Decimal("0.00")
                 if rate > 0:
-                    divisor = Decimal("1") + (rate / Decimal("100"))
-                    base = (paid_line / divisor).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    divisor = Decimal(1) + (rate / Decimal(100))
+                    base = (paid_line / divisor).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
                     tax = paid_line - base
                 else:
                     base = paid_line
                     tax = Decimal("0.00")
 
                 if is_intrastate:
-                    half_r = rate / Decimal("2")
-                    cgst = (tax / Decimal("2")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    half_r = rate / Decimal(2)
+                    cgst = (tax / Decimal(2)).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
                     sgst = tax - cgst
-                    rows.append([
-                        str(idx), item_desc, hsn_value or "-", str(item.quantity),
-                        f"{base:,.2f}", f"{cgst:,.2f}\n({half_r:g}%)", f"{sgst:,.2f}\n({half_r:g}%)", f"{paid_line:,.2f}"
-                    ])
+                    rows.append(
+                        [
+                            str(idx),
+                            item_desc,
+                            hsn_value or "-",
+                            str(item.quantity),
+                            f"{base:,.2f}",
+                            f"{cgst:,.2f}\n({half_r:g}%)",
+                            f"{sgst:,.2f}\n({half_r:g}%)",
+                            f"{paid_line:,.2f}",
+                        ]
+                    )
                 else:
-                    rows.append([
-                        str(idx), item_desc, hsn_value or "-", str(item.quantity),
-                        f"{base:,.2f}", f"{tax:,.2f}\n({rate:g}%)", f"{paid_line:,.2f}"
-                    ])
+                    rows.append(
+                        [
+                            str(idx),
+                            item_desc,
+                            hsn_value or "-",
+                            str(item.quantity),
+                            f"{base:,.2f}",
+                            f"{tax:,.2f}\n({rate:g}%)",
+                            f"{paid_line:,.2f}",
+                        ]
+                    )
             else:
-                rows.append([
-                    str(idx), item_desc, item.product_sku,
-                    str(item.quantity), f"{item.unit_price:,.2f}", f"{paid_line:,.2f}"
-                ])
+                rows.append(
+                    [
+                        str(idx),
+                        item_desc,
+                        item.product_sku,
+                        str(item.quantity),
+                        f"{item.unit_price:,.2f}",
+                        f"{paid_line:,.2f}",
+                    ]
+                )
 
         items_table = Table(rows, colWidths=col_widths, repeatRows=1)
         table_cmds = [
@@ -424,11 +596,11 @@ class InvoiceService:
         for row_idx in range(1, len(rows)):
             if row_idx % 2 == 0:
                 table_cmds.append(("BACKGROUND", (0, row_idx), (-1, row_idx), zebra_bg))
-                
+
         items_table.setStyle(TableStyle(table_cmds))
         elements.append(items_table)
         elements.append(Spacer(1, 14))
-        
+
         words_html = (
             f"<font size='7.5' color='#475569'><b>TOTAL AMOUNT IN WORDS</b></font><br/>"
             f"<b>{_amount_in_words(invoice.grand_total)}</b>"
@@ -438,70 +610,98 @@ class InvoiceService:
 
         summary_rows = []
         if is_gst:
-            summary_rows.append([
-                Paragraph("Taxable Value", style_normal),
-                Paragraph(f"Rs. {invoice.subtotal_amount:,.2f}", style_right),
-            ])
+            summary_rows.append(
+                [
+                    Paragraph("Taxable Value", style_normal),
+                    Paragraph(f"Rs. {invoice.subtotal_amount:,.2f}", style_right),
+                ]
+            )
             if is_intrastate:
-                summary_rows.append([
-                    Paragraph("CGST", style_normal),
-                    Paragraph(f"Rs. {invoice.cgst_amount:,.2f}", style_right),
-                ])
-                summary_rows.append([
-                    Paragraph("SGST", style_normal),
-                    Paragraph(f"Rs. {invoice.sgst_amount:,.2f}", style_right),
-                ])
+                summary_rows.append(
+                    [
+                        Paragraph("CGST", style_normal),
+                        Paragraph(f"Rs. {invoice.cgst_amount:,.2f}", style_right),
+                    ]
+                )
+                summary_rows.append(
+                    [
+                        Paragraph("SGST", style_normal),
+                        Paragraph(f"Rs. {invoice.sgst_amount:,.2f}", style_right),
+                    ]
+                )
             else:
-                summary_rows.append([
-                    Paragraph("IGST", style_normal),
-                    Paragraph(f"Rs. {invoice.igst_amount:,.2f}", style_right),
-                ])
-            summary_rows.append([
-                Paragraph("<b>Total Tax</b>", style_normal),
-                Paragraph(f"<b>Rs. {invoice.total_tax_amount:,.2f}</b>", style_right),
-            ])
+                summary_rows.append(
+                    [
+                        Paragraph("IGST", style_normal),
+                        Paragraph(f"Rs. {invoice.igst_amount:,.2f}", style_right),
+                    ]
+                )
+            summary_rows.append(
+                [
+                    Paragraph("<b>Total Tax</b>", style_normal),
+                    Paragraph(
+                        f"<b>Rs. {invoice.total_tax_amount:,.2f}</b>", style_right
+                    ),
+                ]
+            )
         else:
-            summary_rows.append([
-                Paragraph("Subtotal", style_normal),
-                Paragraph(f"Rs. {invoice.subtotal_amount:,.2f}", style_right),
-            ])
+            summary_rows.append(
+                [
+                    Paragraph("Subtotal", style_normal),
+                    Paragraph(f"Rs. {invoice.subtotal_amount:,.2f}", style_right),
+                ]
+            )
 
         if order.discount_amount > 0:
-            summary_rows.append([
-                Paragraph("Discount", style_normal),
-                Paragraph(f"- Rs. {order.discount_amount:,.2f}", style_right),
-            ])
+            summary_rows.append(
+                [
+                    Paragraph("Discount", style_normal),
+                    Paragraph(f"- Rs. {order.discount_amount:,.2f}", style_right),
+                ]
+            )
         if order.shipping_amount > 0:
-            summary_rows.append([
-                Paragraph("Shipping", style_normal),
-                Paragraph(f"Rs. {order.shipping_amount:,.2f}", style_right),
-            ])
+            summary_rows.append(
+                [
+                    Paragraph("Shipping", style_normal),
+                    Paragraph(f"Rs. {order.shipping_amount:,.2f}", style_right),
+                ]
+            )
 
-        summary_rows.append([
-            Paragraph("GRAND TOTAL", style_grand_label),
-            Paragraph(f"Rs. {invoice.grand_total:,.2f}", style_grand_total),
-        ])
+        summary_rows.append(
+            [
+                Paragraph("GRAND TOTAL", style_grand_label),
+                Paragraph(f"Rs. {invoice.grand_total:,.2f}", style_grand_total),
+            ]
+        )
 
         totals_subtable = Table(summary_rows, colWidths=(120, 111))
-        totals_subtable.setStyle(TableStyle([
-            ("TOPPADDING", (0, 0), (-1, -1), 5),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-            ("LEFTPADDING", (0, 0), (-1, -1), 8),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-            ("LINEBELOW", (0, 0), (-1, -2), 0.4, border_color),
-            ("BACKGROUND", (0, -1), (-1, -1), accent_color),
-            ("BOX", (0, 0), (-1, -1), 0.75, border_color),
-        ]))
+        totals_subtable.setStyle(
+            TableStyle(
+                [
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                    ("LINEBELOW", (0, 0), (-1, -2), 0.4, border_color),
+                    ("BACKGROUND", (0, -1), (-1, -1), accent_color),
+                    ("BOX", (0, 0), (-1, -1), 0.75, border_color),
+                ]
+            )
+        )
 
         bottom_grid = Table(
             [[Paragraph(words_html, style_normal), totals_subtable]],
             colWidths=(300, 231),
         )
-        bottom_grid.setStyle(TableStyle([
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 0),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-        ]))
+        bottom_grid.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ]
+            )
+        )
         elements.append(bottom_grid)
         elements.append(Spacer(1, 20))
 
@@ -525,15 +725,18 @@ class InvoiceService:
             [[Paragraph(terms_html, style_muted), Paragraph(sign_html, style_right)]],
             colWidths=(331, 200),
         )
-        footer_table.setStyle(TableStyle([
-            ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-            ("LINEABOVE", (0, 0), (-1, 0), 0.75, border_color),
-            ("TOPPADDING", (0, 0), (-1, -1), 10),
-            ("LEFTPADDING", (0, 0), (-1, -1), 0),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-        ]))
+        footer_table.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
+                    ("LINEABOVE", (0, 0), (-1, 0), 0.75, border_color),
+                    ("TOPPADDING", (0, 0), (-1, -1), 10),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ]
+            )
+        )
         elements.append(footer_table)
-
 
         doc.build(elements)
         buffer.seek(0)

@@ -1,10 +1,10 @@
-from decimal import Decimal, ROUND_HALF_UP
-from rest_framework import serializers
+from decimal import ROUND_HALF_UP, Decimal
+
 from django.db import transaction
-from .models import *
-from .services.cart_service import is_user_dealer, calculate_coupon_discount
 from rest_framework import serializers
 
+from .models import *
+from .services.cart_service import calculate_coupon_discount, is_user_dealer
 
 
 class CouponSerializer(serializers.ModelSerializer):
@@ -15,26 +15,42 @@ class CouponSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         valid_from = attrs.get("valid_from", getattr(self.instance, "valid_from", None))
-        valid_until = attrs.get("valid_until", getattr(self.instance, "valid_until", None))
+        valid_until = attrs.get(
+            "valid_until", getattr(self.instance, "valid_until", None)
+        )
         if valid_from and valid_until and valid_until <= valid_from:
-            raise serializers.ValidationError({"valid_until": "End date must be after start date."})
+            raise serializers.ValidationError(
+                {"valid_until": "End date must be after start date."}
+            )
 
-        discount_type = attrs.get("discount_type", getattr(self.instance, "discount_type", None))
-        discount_value = attrs.get("discount_value", getattr(self.instance, "discount_value", None))
-        if discount_type == Coupon.DiscountType.PERCENTAGE and discount_value and discount_value > 100:
-            raise serializers.ValidationError({"discount_value": "Percentage discount cannot exceed 100%."})
+        discount_type = attrs.get(
+            "discount_type", getattr(self.instance, "discount_type", None)
+        )
+        discount_value = attrs.get(
+            "discount_value", getattr(self.instance, "discount_value", None)
+        )
+        if (
+            discount_type == Coupon.DiscountType.PERCENTAGE
+            and discount_value
+            and discount_value > 100
+        ):
+            raise serializers.ValidationError(
+                {"discount_value": "Percentage discount cannot exceed 100%."}
+            )
 
         return attrs
-
-
 
 
 class CartItemSerializer(serializers.ModelSerializer):
     product_id = serializers.IntegerField(source="product.id", read_only=True)
     product_name = serializers.CharField(source="product.name", read_only=True)
-    thumbnail_image = serializers.ImageField(source="product.thumbnail_image", read_only=True)
+    thumbnail_image = serializers.ImageField(
+        source="product.thumbnail_image", read_only=True
+    )
     sku = serializers.CharField(source="product.sku", read_only=True)
-    stock_quantity = serializers.IntegerField(source="product.stock_quantity", read_only=True)
+    stock_quantity = serializers.IntegerField(
+        source="product.stock_quantity", read_only=True
+    )
     gst_rate = serializers.DecimalField(
         source="product.gst_rate", max_digits=5, decimal_places=2, read_only=True
     )
@@ -61,7 +77,7 @@ class CartItemSerializer(serializers.ModelSerializer):
             "line_subtotal",
             "line_gst",
             "line_total",
-            "thumbnail_image"
+            "thumbnail_image",
         ]
 
     def _is_dealer(self):
@@ -78,12 +94,14 @@ class CartItemSerializer(serializers.ModelSerializer):
 
     def get_line_subtotal(self, obj):
         unit_price = self.get_unit_price(obj)
-        return (unit_price * obj.quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return (unit_price * obj.quantity).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
 
     def get_line_gst(self, obj):
         line_sub = self.get_line_subtotal(obj)
         gst_rate = Decimal(obj.product.gst_rate or 0)
-        return (line_sub * gst_rate / Decimal("100")).quantize(
+        return (line_sub * gst_rate / Decimal(100)).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
 
@@ -148,7 +166,7 @@ class CartSerializer(serializers.ModelSerializer):
             line_sub = unit_price * item.quantity
             gst_rate = Decimal(item.product.gst_rate or 0)
             subtotal += line_sub
-            raw_gst += line_sub * gst_rate / Decimal("100")
+            raw_gst += line_sub * gst_rate / Decimal(100)
 
         subtotal = subtotal.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         discount = calculate_coupon_discount(obj.applied_coupon, subtotal)
@@ -200,7 +218,10 @@ class CartAddItemSerializer(serializers.Serializer):
 class CartUpdateSerializer(serializers.Serializer):
     item_id = serializers.IntegerField(required=False)
     quantity = serializers.IntegerField(min_value=0, required=False)
-    coupon_code = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    coupon_code = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+
 
 class OrderItemSerializer(serializers.ModelSerializer):
     class Meta:
@@ -212,8 +233,7 @@ class OrderItemSerializer(serializers.ModelSerializer):
 class OrderSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     invoice_status = serializers.SerializerMethodField()
-    invoice_number = serializers.SerializerMethodField() 
-    
+    invoice_number = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -238,9 +258,10 @@ class OrderSerializer(serializers.ModelSerializer):
         return obj.invoice.invoice_number if hasattr(obj, "invoice") else None
 
 
-
 class ReturnItemSerializer(serializers.ModelSerializer):
-    product_name = serializers.CharField(source="order_item.product_name", read_only=True)
+    product_name = serializers.CharField(
+        source="order_item.product_name", read_only=True
+    )
     order_item_id = serializers.PrimaryKeyRelatedField(
         source="order_item",
         queryset=OrderItem.objects.all(),
@@ -310,7 +331,9 @@ class ReturnRequestSerializer(serializers.ModelSerializer):
         items = attrs.get("items")
 
         if items is not None and len(items) == 0:
-            raise serializers.ValidationError({"items": "At least one return item is required."})
+            raise serializers.ValidationError(
+                {"items": "At least one return item is required."}
+            )
 
         if items and order:
             order_ref = getattr(order, "order_number", None) or f"#{order.id}"
@@ -320,7 +343,9 @@ class ReturnRequestSerializer(serializers.ModelSerializer):
 
                 if order_item.order_id != order.id:
                     raise serializers.ValidationError(
-                        {"items": f"OrderItem #{order_item.id} does not belong to order {order_ref}."}
+                        {
+                            "items": f"OrderItem #{order_item.id} does not belong to order {order_ref}."
+                        }
                     )
 
                 if qty > order_item.quantity:
@@ -424,7 +449,9 @@ class RefundSerializer(serializers.ModelSerializer):
 
         if return_request and order and return_request.order_id != order.id:
             raise serializers.ValidationError(
-                {"return_request_id": "Return request does not belong to the selected order."}
+                {
+                    "return_request_id": "Return request does not belong to the selected order."
+                }
             )
 
         subtotal = attrs.get("subtotal_refund")
@@ -445,11 +472,11 @@ class RefundSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Refund amounts cannot be negative.")
 
         if amount is not None and amount < Decimal("0.00"):
-            raise serializers.ValidationError({"amount": "Total refund amount cannot be negative."})
+            raise serializers.ValidationError(
+                {"amount": "Total refund amount cannot be negative."}
+            )
 
         if "amount" not in attrs and self.instance is None:
             attrs["amount"] = subtotal + tax
 
         return attrs
-
-

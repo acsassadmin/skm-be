@@ -1,7 +1,8 @@
 import calendar
 from datetime import date
-from django.utils import timezone
+
 from catalogue.models import Warranty, WarrantyClaim
+from django.utils import timezone
 
 
 def add_months(start_date: date, months: int) -> date:
@@ -30,7 +31,9 @@ def is_warranty_active(warranty: Warranty, as_of_date: date | None = None) -> bo
     return warranty.start_date <= check_date <= warranty.end_date
 
 
-def sync_warranty_expiry(warranty: Warranty, as_of_date: date | None = None) -> Warranty:
+def sync_warranty_expiry(
+    warranty: Warranty, as_of_date: date | None = None
+) -> Warranty:
     """Marks an ACTIVE warranty as EXPIRED if past end_date; leaves VOID/CLAIMED untouched."""
     check_date = as_of_date or timezone.localdate()
     if warranty.status == Warranty.Status.ACTIVE and check_date > warranty.end_date:

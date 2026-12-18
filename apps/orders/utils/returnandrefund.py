@@ -1,4 +1,5 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
+
 from django.db import transaction
 from django.db.models import F, Sum
 from django.utils import timezone
@@ -30,7 +31,11 @@ def calculate_return_refund_breakdown(return_request, include_tax=True):
 
         subtotal += line_sub
 
-        if include_tax and hasattr(order_item, "tax_amount") and order_item.tax_amount is not None:
+        if (
+            include_tax
+            and hasattr(order_item, "tax_amount")
+            and order_item.tax_amount is not None
+        ):
             ordered_qty = Decimal(getattr(order_item, "quantity", 0) or 0)
             if ordered_qty > 0:
                 tax += (Decimal(order_item.tax_amount) / ordered_qty) * qty
@@ -57,7 +62,10 @@ def complete_return_request(return_request, restock_approved=None, admin_notes=N
     if admin_notes is not None:
         return_request.admin_notes = admin_notes
 
-    if return_request.restock_approved and return_request.status != ReturnRequest.Status.COMPLETED:
+    if (
+        return_request.restock_approved
+        and return_request.status != ReturnRequest.Status.COMPLETED
+    ):
         for item in return_request.items.select_related("order_item__product"):
             product = getattr(item.order_item, "product", None)
             if product is not None and hasattr(product, "stock"):
@@ -82,7 +90,9 @@ def complete_return_request(return_request, restock_approved=None, admin_notes=N
 
 
 @transaction.atomic
-def update_refund_status(refund, new_status, gateway_refund_id=None, failure_reason=None):
+def update_refund_status(
+    refund, new_status, gateway_refund_id=None, failure_reason=None
+):
     """
     Updates Refund status cleanly and stamps processed_at when COMPLETED.
     """
@@ -102,8 +112,17 @@ def update_refund_status(refund, new_status, gateway_refund_id=None, failure_rea
             refund.processed_at = timezone.now()
         refund.failure_reason = ""
         update_fields.extend(["processed_at", "failure_reason"])
-    elif new_status in (Refund.Status.INITIATED, Refund.Status.PROCESSING, Refund.Status.FAILED, Refund.Status.CANCELLED):
-        if new_status != Refund.Status.FAILED and refund.processed_at is not None and new_status == Refund.Status.INITIATED:
+    elif new_status in (
+        Refund.Status.INITIATED,
+        Refund.Status.PROCESSING,
+        Refund.Status.FAILED,
+        Refund.Status.CANCELLED,
+    ):
+        if (
+            new_status != Refund.Status.FAILED
+            and refund.processed_at is not None
+            and new_status == Refund.Status.INITIATED
+        ):
             refund.processed_at = None
             update_fields.append("processed_at")
 

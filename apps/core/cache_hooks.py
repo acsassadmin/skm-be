@@ -3,7 +3,9 @@ import functools
 import hashlib
 import json
 import logging
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
+
 from django.core.cache import cache
 from rest_framework.response import Response
 
@@ -25,7 +27,7 @@ class CacheHook:
             return default
 
     @staticmethod
-    def set(key: str, value: Any, timeout: Optional[int] = None) -> None:
+    def set(key: str, value: Any, timeout: int | None = None) -> None:
         try:
             cache.set(key, value, timeout=timeout)
             logger.debug("Cache SET: %s (TTL: %s)", key, timeout or "default")
@@ -67,11 +69,17 @@ class CacheHook:
             logger.error("Cache BUMP_VERSION failed for '%s': %s", version_key, exc)
 
     @staticmethod
-    def cache_api_response(namespace: str, timeout: Optional[int] = None,vary_on_user: bool = False,scope_func: Optional[Callable] = None,):
+    def cache_api_response(
+        namespace: str,
+        timeout: int | None = None,
+        vary_on_user: bool = False,
+        scope_func: Callable | None = None,
+    ):
         """
         Decorator for DRF GET methods.
         Generates a fixed-length ~35-char cache key regardless of query param length.
         """
+
         def decorator(view_func: Callable):
             @functools.wraps(view_func)
             def wrapper(self, request, *args, **kwargs):
@@ -82,13 +90,21 @@ class CacheHook:
                     user_id = getattr(request.user, "id", None) or "anon"
                     scope = f"user:{user_id}"
                 else:
-                    scope = "admin" if getattr(request.user, "is_staff", False) else "public"
+                    scope = (
+                        "admin"
+                        if getattr(request.user, "is_staff", False)
+                        else "public"
+                    )
                 # Isolate by exact user ID when vary_on_user=True, otherwise by role
                 if vary_on_user:
                     user_id = getattr(request.user, "id", None) or "anon"
                     scope = f"user:{user_id}"
                 else:
-                    scope = "admin" if getattr(request.user, "is_staff", False) else "public"
+                    scope = (
+                        "admin"
+                        if getattr(request.user, "is_staff", False)
+                        else "public"
+                    )
 
                 params = json.dumps(sorted(request.query_params.items()))
                 param_hash = hashlib.md5(params.encode("utf-8")).hexdigest()[:12]
@@ -100,9 +116,13 @@ class CacheHook:
 
                 response = view_func(self, request, *args, **kwargs)
 
-                if getattr(response, "status_code", None) == 200 and hasattr(response, "data"):
+                if getattr(response, "status_code", None) == 200 and hasattr(
+                    response, "data"
+                ):
                     CacheHook.set(cache_key, response.data, timeout=timeout)
 
                 return response
+
             return wrapper
+
         return decorator

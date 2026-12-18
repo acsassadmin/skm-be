@@ -1,9 +1,11 @@
+from django.contrib.auth import get_user_model
 from django.db import models
 from django.utils import timezone
 from orders.models import *
 
-from django.contrib.auth import get_user_model
-User=get_user_model()
+User = get_user_model()
+
+
 # Create your models here.
 class PaymentSetting(models.Model):
     """
@@ -67,7 +69,7 @@ class PaymentTransaction(models.Model):
 
     class Status(models.TextChoices):
         PENDING = "PENDING", "Pending Payment"
-        PENDING_VERIFICATION="PENDING_VERIFICATION", "Pending Verification"
+        PENDING_VERIFICATION = "PENDING_VERIFICATION", "Pending Verification"
         SUBMITTED = "SUBMITTED", "Proof Submitted (Awaiting Verification)"
         VERIFIED = "VERIFIED", "Verified / Paid"
         REJECTED = "REJECTED", "Rejected / Failed"
@@ -145,12 +147,15 @@ class PaymentTransaction(models.Model):
 
     def __str__(self):
         return f"{self.transaction_number} - {self.order.order_number} ({self.status})"
-    
+
+
 class InvoiceConfiguration(models.Model):
     """Admin-configurable GST and Non-GST invoice settings for SKM Electronics."""
 
     company_name = models.CharField(max_length=255, default="SKM Electronics")
-    company_address = models.TextField(default="Perungudi, Chennai, Tamil Nadu - 600096")
+    company_address = models.TextField(
+        default="Perungudi, Chennai, Tamil Nadu - 600096"
+    )
     company_state = models.CharField(max_length=100, default="Tamil Nadu")
     company_state_code = models.CharField(max_length=2, default="33")  # 33 = Tamil Nadu
     gstin = models.CharField(max_length=15, blank=True)
@@ -203,12 +208,24 @@ class Invoice(models.Model):
     buyer_company_name = models.CharField(max_length=255, blank=True)
 
     # Frozen financial & tax split snapshot
-    subtotal_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    cgst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    sgst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    igst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    total_tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    grand_total = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    subtotal_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
+    cgst_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
+    sgst_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
+    igst_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
+    total_tax_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
+    grand_total = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
 
     generated_at = models.DateTimeField(default=timezone.now)
 

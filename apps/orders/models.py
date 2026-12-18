@@ -1,10 +1,12 @@
+import uuid
 from decimal import Decimal
+
+from catalogue.models import Product
+from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils import timezone
-from django.conf import settings
-from catalogue.models import  Product
-import uuid
+
 
 class Coupon(models.Model):
     """Coupon and promotional code management."""
@@ -53,7 +55,10 @@ class Coupon(models.Model):
         if self.usage_limit is not None and self.used_count >= self.usage_limit:
             return False, "Coupon usage limit has been reached."
         if subtotal < self.min_order_amount:
-            return False, f"Minimum order amount of ₹{self.min_order_amount} is required."
+            return (
+                False,
+                f"Minimum order amount of ₹{self.min_order_amount} is required.",
+            )
         return True, "Valid"
 
     def calculate_discount(self, subtotal: Decimal) -> Decimal:
@@ -67,8 +72,6 @@ class Coupon(models.Model):
 
     def __str__(self):
         return f"{self.code} ({self.discount_type})"
-
-
 
 
 class Cart(models.Model):
@@ -117,10 +120,11 @@ class CartItem(models.Model):
         return f"{self.product.name} x {self.quantity}"
 
     def get_unit_price(self, is_dealer: bool) -> Decimal:
-      
+
         if is_dealer and self.product.dealer_price is not None:
             return Decimal(self.product.dealer_price)
         return Decimal(self.product.customer_price)
+
 
 class Order(models.Model):
     class Status(models.TextChoices):
@@ -142,7 +146,9 @@ class Order(models.Model):
         FAILED = "FAILED", "Failed"
         REFUNDED = "REFUNDED", "Refunded"
 
-    order_number = models.CharField(max_length=32, unique=True, db_index=True, editable=False)
+    order_number = models.CharField(
+        max_length=32, unique=True, db_index=True, editable=False
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -163,14 +169,27 @@ class Order(models.Model):
         max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True
     )
     payment_status = models.CharField(
-        max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.PENDING, db_index=True
+        max_length=20,
+        choices=PaymentStatus.choices,
+        default=PaymentStatus.PENDING,
+        db_index=True,
     )
 
-    subtotal_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    discount_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    shipping_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
-    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    subtotal_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
+    discount_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
+    tax_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
+    shipping_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
+    total_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=Decimal("0.00")
+    )
 
     shipping_full_name = models.CharField(max_length=150)
     shipping_phone = models.CharField(max_length=15)
@@ -217,10 +236,18 @@ class OrderItem(models.Model):
 
     quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
-    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("18.00"))
-    tax_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
-    line_subtotal = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
-    line_total = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    gst_rate = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal("18.00")
+    )
+    tax_amount = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal("0.00")
+    )
+    line_subtotal = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal("0.00")
+    )
+    line_total = models.DecimalField(
+        max_digits=10, decimal_places=2, default=Decimal("0.00")
+    )
 
     class Meta:
         db_table = "orders_order_item"
@@ -228,8 +255,6 @@ class OrderItem(models.Model):
 
     def __str__(self):
         return f"{self.product_name} x {self.quantity} ({self.order.order_number})"
-
-
 
 
 class ReturnRequest(models.Model):
@@ -402,4 +427,3 @@ class Refund(models.Model):
 
     def __str__(self):
         return f"{self.refund_number} ({self.order.order_number} - {self.amount})"
-    

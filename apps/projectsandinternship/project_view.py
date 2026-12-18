@@ -2,17 +2,21 @@ from core.schema import auto_schema
 from django.db.models import Q
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
-from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.views import APIView
 
+from utils.pagination import StandardPagination
+from utils.responses import error_response, success_response
+
 from .models import *
 from .serializers import *
-from utils.responses import success_response, error_response
-from utils.pagination import StandardPagination
+
 
 def is_admin_user(user) -> bool:
-    return bool(user and user.is_authenticated and (user.is_superuser or user.has_role("ADMIN")))
+    return bool(
+        user and user.is_authenticated and (user.is_superuser or user.has_role("ADMIN"))
+    )
 
 
 class DepartmentView(APIView):
@@ -50,7 +54,7 @@ class DepartmentView(APIView):
         search = request.query_params.get("search")
         if search:
             queryset = queryset.filter(
-                  Q(name__icontains=search)
+                Q(name__icontains=search)
                 | Q(code__icontains=search)
                 | Q(description__icontains=search)
             )
@@ -76,7 +80,9 @@ class DepartmentView(APIView):
                 status_code=status.HTTP_403_FORBIDDEN,
             )
 
-        serializer = DepartmentSerializer(data=request.data, context={"request": request})
+        serializer = DepartmentSerializer(
+            data=request.data, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
@@ -151,6 +157,7 @@ class DepartmentView(APIView):
 
         department.delete()
         return success_response(message="Department deleted successfully.")
+
 
 class ProjectView(APIView):
     pagination_class = StandardPagination
@@ -438,9 +445,7 @@ class ProjectComponentView(APIView):
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
-            return error_response(
-                errors=e.detail, message="Component update failed."
-            )
+            return error_response(errors=e.detail, message="Component update failed.")
 
         serializer.save()
         return success_response(
@@ -481,7 +486,9 @@ class ProjectImageView(APIView):
                     status_code=status.HTTP_404_NOT_FOUND,
                 )
             return success_response(
-                data=ProjectImageSerializer(image_obj, context={"request": request}).data
+                data=ProjectImageSerializer(
+                    image_obj, context={"request": request}
+                ).data
             )
 
         project_id = request.query_params.get("project")
@@ -625,7 +632,9 @@ class ProjectVideoView(APIView):
                     status_code=status.HTTP_404_NOT_FOUND,
                 )
             return success_response(
-                data=ProjectVideoSerializer(video_obj, context={"request": request}).data
+                data=ProjectVideoSerializer(
+                    video_obj, context={"request": request}
+                ).data
             )
 
         project_id = request.query_params.get("project")
@@ -771,9 +780,7 @@ class MentorView(APIView):
         mentor_id = request.query_params.get("id")
         if mentor_id:
             mentor = (
-                Mentor.objects.prefetch_related("projects")
-                .filter(id=mentor_id)
-                .first()
+                Mentor.objects.prefetch_related("projects").filter(id=mentor_id).first()
             )
             if not mentor:
                 return error_response(
@@ -916,7 +923,7 @@ class MentorView(APIView):
 
         mentor.delete()
         return success_response(message="Mentor deleted successfully.")
-    
+
 
 class ProjectOrderView(APIView):
     """Manage student project enquiries/orders (GET, POST by student, PUT by admin ?id=, DELETE by admin ?id=)."""
@@ -1091,4 +1098,3 @@ class ProjectOrderView(APIView):
 
         order.delete()
         return success_response(message="Project order deleted successfully.")
-

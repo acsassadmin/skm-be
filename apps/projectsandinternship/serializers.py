@@ -1,9 +1,10 @@
-from django.db import transaction
-from rest_framework import serializers
 import json
-from django.utils import timezone
 
 from accounts.serializers import UserSerializer
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import serializers
+
 from .models import *
 
 
@@ -29,7 +30,9 @@ class DepartmentSerializer(serializers.ModelSerializer):
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise serializers.ValidationError("A department with this name already exists.")
+            raise serializers.ValidationError(
+                "A department with this name already exists."
+            )
         return name
 
     def validate_code(self, value):
@@ -40,11 +43,16 @@ class DepartmentSerializer(serializers.ModelSerializer):
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise serializers.ValidationError("A department with this code already exists.")
+            raise serializers.ValidationError(
+                "A department with this code already exists."
+            )
         return code
 
+
 class ProjectComponentSerializer(serializers.ModelSerializer):
-    total_cost = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    total_cost = serializers.DecimalField(
+        max_digits=10, decimal_places=2, read_only=True
+    )
 
     class Meta:
         model = ProjectComponent
@@ -135,7 +143,14 @@ class ProjectSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "slug", "average_rating", "review_count", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "slug",
+            "average_rating",
+            "review_count",
+            "created_at",
+            "updated_at",
+        ]
 
         def to_internal_value(self, data):
             """
@@ -161,14 +176,15 @@ class ProjectSerializer(serializers.ModelSerializer):
 
             return super().to_internal_value(data)
 
-
     def validate_project_code(self, value):
         code = value.strip().upper()
         qs = Project.objects.filter(project_code__iexact=code)
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise serializers.ValidationError("A project with this project_code already exists.")
+            raise serializers.ValidationError(
+                "A project with this project_code already exists."
+            )
         return code
 
     @transaction.atomic
@@ -201,8 +217,8 @@ class ProjectSerializer(serializers.ModelSerializer):
             instance.recalculate_budget()
 
         return instance
-    
-    
+
+
 class MentorBriefSerializer(serializers.ModelSerializer):
     """Lightweight nested serializer to embed inside ProjectSerializer or InternshipSerializer."""
 
@@ -220,6 +236,7 @@ class MentorBriefSerializer(serializers.ModelSerializer):
             "linkedin_url",
             "average_rating",
         ]
+
 
 class MentorSerializer(serializers.ModelSerializer):
     # Writeable ID lists to assign projects/internships directly from Mentor API
@@ -268,8 +285,7 @@ class MentorSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "slug", "created_at", "updated_at"]
-        
-        
+
     def create(self, validated_data):
         projects = validated_data.pop("projects", None)
         # internships = validated_data.pop("internships", None)
@@ -298,7 +314,6 @@ class MentorSerializer(serializers.ModelSerializer):
 
         return instance
 
-
     def get_assigned_projects(self, obj):
         return [
             {"id": p.id, "title": p.title, "project_code": p.project_code}
@@ -310,7 +325,7 @@ class MentorSerializer(serializers.ModelSerializer):
     #         {"id": i.id, "title": i.title}
     #         for i in obj.internships.all()
     #     ]
-    
+
 
 class ProjectOrderSerializer(serializers.ModelSerializer):
     """Read serializer returning full project order, student, mentor, and payment details."""
@@ -322,18 +337,10 @@ class ProjectOrderSerializer(serializers.ModelSerializer):
     student_name = serializers.CharField(
         source="student.user.full_name", read_only=True
     )
-    student_email = serializers.EmailField(
-        source="student.user.email", read_only=True
-    )
-    student_phone = serializers.CharField(
-        source="student.user.phone", read_only=True
-    )
-    college_name = serializers.CharField(
-        source="student.college_name", read_only=True
-    )
-    course = serializers.CharField(
-        source="student.course", read_only=True
-    )
+    student_email = serializers.EmailField(source="student.user.email", read_only=True)
+    student_phone = serializers.CharField(source="student.user.phone", read_only=True)
+    college_name = serializers.CharField(source="student.college_name", read_only=True)
+    course = serializers.CharField(source="student.course", read_only=True)
     year_of_completion = serializers.IntegerField(
         source="student.year_of_completion", read_only=True
     )
@@ -411,7 +418,9 @@ class StudentProjectOrderCreateSerializer(serializers.ModelSerializer):
         project = attrs["project"]
         if not project.is_active:
             raise serializers.ValidationError(
-                {"project": "This project is currently inactive and not accepting enquiries."}
+                {
+                    "project": "This project is currently inactive and not accepting enquiries."
+                }
             )
 
         already_active = ProjectOrders.objects.filter(
@@ -457,7 +466,9 @@ class AdminProjectOrderUpdateSerializer(serializers.ModelSerializer):
         # Require rejection reason when rejecting
         if new_status == ProjectOrders.EnquiryStatus.REJECTED and not rejection_reason:
             raise serializers.ValidationError(
-                {"rejection_reason": "Please provide a reason when rejecting this enquiry."}
+                {
+                    "rejection_reason": "Please provide a reason when rejecting this enquiry."
+                }
             )
 
         # Prevent assigning mentor or updating progress if enquiry is not accepted
@@ -471,11 +482,15 @@ class AdminProjectOrderUpdateSerializer(serializers.ModelSerializer):
                 and progress_status != ProjectOrders.ProgressStatus.NOT_STARTED
             ):
                 raise serializers.ValidationError(
-                    {"progress_status": "Project progress can only be updated after acceptance."}
+                    {
+                        "progress_status": "Project progress can only be updated after acceptance."
+                    }
                 )
 
         if total_budget < 0 or amount_paid < 0:
-            raise serializers.ValidationError("Budget and paid amounts cannot be negative.")
+            raise serializers.ValidationError(
+                "Budget and paid amounts cannot be negative."
+            )
 
         if amount_paid > total_budget:
             raise serializers.ValidationError(
@@ -518,8 +533,12 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
     # Read-only nested/pulled details from User, StudentProfile, and FacultyProfile
     user_details = UserSerializer(source="user", read_only=True)
     program_details = InternshipProgramSerializer(source="program", read_only=True)
-    mentor_name = serializers.CharField(source="assigned_mentor.user.full_name", read_only=True)
-    mentor_department = serializers.CharField(source="assigned_mentor.department", read_only=True)
+    mentor_name = serializers.CharField(
+        source="assigned_mentor.user.full_name", read_only=True
+    )
+    mentor_department = serializers.CharField(
+        source="assigned_mentor.department", read_only=True
+    )
 
     class Meta:
         model = InternshipRegistration
@@ -593,7 +612,9 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
         return self._validate_document(file, field_label="NOC Document", max_mb=5)
 
     def validate_graduation_document(self, file):
-        return self._validate_document(file, field_label="Graduation Document", max_mb=5)
+        return self._validate_document(
+            file, field_label="Graduation Document", max_mb=5
+        )
 
     def validate(self, attrs):
         request = self.context.get("request")
@@ -607,33 +628,58 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
 
         # Ensure either a predefined program OR a custom domain is provided
         program = attrs.get("program", getattr(self.instance, "program", None))
-        custom_domain = attrs.get("custom_domain", getattr(self.instance, "custom_domain", "")).strip()
+        custom_domain = attrs.get(
+            "custom_domain", getattr(self.instance, "custom_domain", "")
+        ).strip()
         if not program and not custom_domain:
             raise serializers.ValidationError(
-                {"program": "Please select an internship program or enter a custom domain."}
+                {
+                    "program": "Please select an internship program or enter a custom domain."
+                }
             )
 
         # Conditional validation based on Applicant Type (STUDENT vs GRADUATE)
         applicant_type = attrs.get(
             "applicant_type",
-            getattr(self.instance, "applicant_type", InternshipRegistration.ApplicantType.STUDENT),
+            getattr(
+                self.instance,
+                "applicant_type",
+                InternshipRegistration.ApplicantType.STUDENT,
+            ),
         )
 
         if applicant_type == InternshipRegistration.ApplicantType.STUDENT:
             errors = {}
-            if not attrs.get("current_year", getattr(self.instance, "current_year", None)):
-                errors["current_year"] = "Current year of study is required for current students."
-            if not attrs.get("current_semester", getattr(self.instance, "current_semester", None)):
-                errors["current_semester"] = "Current semester is required for current students."
+            if not attrs.get(
+                "current_year", getattr(self.instance, "current_year", None)
+            ):
+                errors["current_year"] = (
+                    "Current year of study is required for current students."
+                )
+            if not attrs.get(
+                "current_semester", getattr(self.instance, "current_semester", None)
+            ):
+                errors["current_semester"] = (
+                    "Current semester is required for current students."
+                )
             if errors:
                 raise serializers.ValidationError(errors)
 
         elif applicant_type == InternshipRegistration.ApplicantType.GRADUATE:
             errors = {}
-            if not attrs.get("employment_status", getattr(self.instance, "employment_status", "")):
-                errors["employment_status"] = "Current employment status is required for passed-out candidates."
-            if not attrs.get("graduation_document", getattr(self.instance, "graduation_document", None)):
-                errors["graduation_document"] = "Provisional certificate, degree, or final marksheet is required for passed-out candidates."
+            if not attrs.get(
+                "employment_status", getattr(self.instance, "employment_status", "")
+            ):
+                errors["employment_status"] = (
+                    "Current employment status is required for passed-out candidates."
+                )
+            if not attrs.get(
+                "graduation_document",
+                getattr(self.instance, "graduation_document", None),
+            ):
+                errors["graduation_document"] = (
+                    "Provisional certificate, degree, or final marksheet is required for passed-out candidates."
+                )
             if errors:
                 raise serializers.ValidationError(errors)
 
@@ -655,25 +701,28 @@ class InternshipAdminActionSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         status = attrs.get("status", getattr(self.instance, "status", None))
-        assigned_mentor = attrs.get("assigned_mentor", getattr(self.instance, "assigned_mentor", None))
+        assigned_mentor = attrs.get(
+            "assigned_mentor", getattr(self.instance, "assigned_mentor", None)
+        )
 
-        if status == InternshipRegistration.ApplicationStatus.APPROVED and not assigned_mentor:
+        if (
+            status == InternshipRegistration.ApplicationStatus.APPROVED
+            and not assigned_mentor
+        ):
             raise serializers.ValidationError(
-                {"assigned_mentor": "A faculty mentor must be assigned before approving the internship."}
+                {
+                    "assigned_mentor": "A faculty mentor must be assigned before approving the internship."
+                }
             )
         return attrs
-    
+
 
 class InternshipAttendanceSerializer(serializers.ModelSerializer):
     application_number = serializers.CharField(
         source="registration.application_number", read_only=True
     )
-    student_name = serializers.CharField(
-        source="user.full_name", read_only=True
-    )
-    student_email = serializers.EmailField(
-        source="user.email", read_only=True
-    )
+    student_name = serializers.CharField(source="user.full_name", read_only=True)
+    student_email = serializers.EmailField(source="user.email", read_only=True)
     program_title = serializers.SerializerMethodField(read_only=True)
     marked_by_name = serializers.CharField(
         source="marked_by.full_name", read_only=True, default=None
@@ -716,6 +765,7 @@ class InternshipAttendanceSerializer(serializers.ModelSerializer):
             else obj.registration.custom_domain
         )
 
+
 class MarkAttendanceSerializer(serializers.Serializer):
     """Used by Mentor or Admin to mark single or bulk attendance records."""
 
@@ -725,13 +775,18 @@ class MarkAttendanceSerializer(serializers.Serializer):
     )
     remarks = serializers.CharField(required=False, allow_blank=True, default="")
 
+
 class InternshipCertificateSerializer(serializers.ModelSerializer):
     user_id = serializers.IntegerField(source="user.id", read_only=True)
-    student_id = serializers.IntegerField(source="student.id", read_only=True, default=None)
+    student_id = serializers.IntegerField(
+        source="student.id", read_only=True, default=None
+    )
     student_name = serializers.CharField(source="user.full_name", read_only=True)
     student_email = serializers.EmailField(source="user.email", read_only=True)
     student_photo = serializers.ImageField(source="user.photo", read_only=True)
-    college_name = serializers.CharField(source="student.college_name", read_only=True, default="")
+    college_name = serializers.CharField(
+        source="student.college_name", read_only=True, default=""
+    )
     application_number = serializers.CharField(
         source="registration.application_number", read_only=True
     )
@@ -765,13 +820,13 @@ class InternshipCertificateSerializer(serializers.ModelSerializer):
             "issued_date",
             "qr_code",
             "certificate_pdf",
-            "activity_video_url",      
-            "activity_video_file", 
+            "activity_video_url",
+            "activity_video_file",
             "is_revoked",
             "remarks",
             "created_at",
         ]
-        
+
         read_only_fields = [
             "id",
             "application_number",
@@ -792,7 +847,7 @@ class InternshipCertificateSerializer(serializers.ModelSerializer):
             "certificate_pdf",
             "created_at",
         ]
-    
+
     def validate_activity_video_file(self, value):
         if value:
             allowed_extensions = [".mp4", ".mov", ".avi", ".mkv", ".webm"]

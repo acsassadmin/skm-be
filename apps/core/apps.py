@@ -1,16 +1,18 @@
-from django.apps import AppConfig
-import sys 
 import logging
+import sys
+
+from django.apps import AppConfig
 from django.core.cache import cache
 
-logger=logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
+
 
 class CoreConfig(AppConfig):
-    default_auto_field = 'django.db.models.BigAutoField'
-    name = 'apps.core'
-    
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "apps.core"
+
     def ready(self):
-        if 'runserver' not in sys.argv:
+        if "runserver" not in sys.argv:
             return
         try:
             cache.get("__health_check__")

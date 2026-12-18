@@ -1,12 +1,13 @@
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
+
+from catalogue.models import Product, ProductReview
 from django.db.models import Avg, Count
-
-from catalogue.models import Product
 from orders.models import Order, OrderItem
-from catalogue.models import ProductReview
 
 
-def get_verified_purchase(user, product, order_item=None) -> tuple[bool, OrderItem | None]:
+def get_verified_purchase(
+    user, product, order_item=None
+) -> tuple[bool, OrderItem | None]:
     """
     Returns (is_verified_purchase, order_item) if the user has a DELIVERED
     order containing this product.

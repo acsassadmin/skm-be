@@ -1,11 +1,15 @@
 import os
 import re
-from django.db import transaction
-from rest_framework import serializers
-from django.utils import timezone
+
 from accounts.models import Role, User
-from .models import *
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import serializers
+
 from utils.email_service import send_spoc_welcome_email
+
+from .models import *
+
 ALLOWED_SCOPE_AREAS = {
     "FINAL_YEAR_PROJECTS",
     "INTERNSHIPS",
@@ -20,10 +24,14 @@ MAX_MOU_FILE_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 class CollegeSerializer(serializers.ModelSerializer):
-    faculty_user_email = serializers.EmailField(source="faculty_user.email", read_only=True)
+    faculty_user_email = serializers.EmailField(
+        source="faculty_user.email", read_only=True
+    )
     total_mous = serializers.IntegerField(read_only=True, default=0)
     active_mous = serializers.IntegerField(read_only=True, default=0)
-    create_spoc_login = serializers.BooleanField(default=False, write_only=True, required=False)
+    create_spoc_login = serializers.BooleanField(
+        default=False, write_only=True, required=False
+    )
     spoc_initial_password = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
@@ -61,13 +69,28 @@ class CollegeSerializer(serializers.ModelSerializer):
         if user is None:
             return user
         if not user.roles.filter(code="FACULTY", is_active=True).exists():
-            raise serializers.ValidationError("Assigned user must have an active FACULTY role.")
+            raise serializers.ValidationError(
+                "Assigned user must have an active FACULTY role."
+            )
         return user
 
     def _provision_spoc_user(self, validated_data, instance=None):
-        email = (validated_data.get("coordinator_email") or getattr(instance, "coordinator_email", "")).strip().lower()
-        name = (validated_data.get("coordinator_name") or getattr(instance, "coordinator_name", "")).strip()
-        phone = (validated_data.get("coordinator_phone") or getattr(instance, "coordinator_phone", "")).strip()
+        email = (
+            (
+                validated_data.get("coordinator_email")
+                or getattr(instance, "coordinator_email", "")
+            )
+            .strip()
+            .lower()
+        )
+        name = (
+            validated_data.get("coordinator_name")
+            or getattr(instance, "coordinator_name", "")
+        ).strip()
+        phone = (
+            validated_data.get("coordinator_phone")
+            or getattr(instance, "coordinator_phone", "")
+        ).strip()
 
         faculty_role, _ = Role.objects.get_or_create(
             code="FACULTY",
@@ -124,8 +147,14 @@ class CollegeSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         create_spoc = validated_data.pop("create_spoc_login", False)
         generated_pw = None
-        if create_spoc and not validated_data.get("faculty_user") and not instance.faculty_user:
-            spoc_user, generated_pw = self._provision_spoc_user(validated_data, instance=instance)
+        if (
+            create_spoc
+            and not validated_data.get("faculty_user")
+            and not instance.faculty_user
+        ):
+            spoc_user, generated_pw = self._provision_spoc_user(
+                validated_data, instance=instance
+            )
             validated_data["faculty_user"] = spoc_user
 
         college = super().update(instance, validated_data)
@@ -162,13 +191,21 @@ class CollegeMoUSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "mou_number", "created_by", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "mou_number",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ]
 
     def validate_scope_areas(self, value):
         if value in (None, ""):
             return []
         if not isinstance(value, list):
-            raise serializers.ValidationError("scope_areas must be a list of collaboration areas.")
+            raise serializers.ValidationError(
+                "scope_areas must be a list of collaboration areas."
+            )
         normalized = [str(item).strip().upper() for item in value if str(item).strip()]
         invalid = [item for item in normalized if item not in ALLOWED_SCOPE_AREAS]
         if invalid:
@@ -191,17 +228,26 @@ class CollegeMoUSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         valid_from = attrs.get("valid_from", getattr(self.instance, "valid_from", None))
-        valid_until = attrs.get("valid_until", getattr(self.instance, "valid_until", None))
+        valid_until = attrs.get(
+            "valid_until", getattr(self.instance, "valid_until", None)
+        )
         if valid_from and valid_until and valid_until < valid_from:
             raise serializers.ValidationError(
-                {"valid_until": "Valid until date cannot be earlier than valid from date."}
+                {
+                    "valid_until": "Valid until date cannot be earlier than valid from date."
+                }
             )
         return attrs
 
-#FDP and Guest lecture 
+
+# FDP and Guest lecture
 class AcademicEventSerializer(serializers.ModelSerializer):
-    college_name = serializers.CharField(source="college.name", read_only=True, default=None)
-    college_code = serializers.CharField(source="college.college_code", read_only=True, default=None)
+    college_name = serializers.CharField(
+        source="college.name", read_only=True, default=None
+    )
+    college_code = serializers.CharField(
+        source="college.college_code", read_only=True, default=None
+    )
     registered_count = serializers.SerializerMethodField()
     seats_remaining = serializers.SerializerMethodField()
     is_registration_open = serializers.SerializerMethodField()
@@ -270,28 +316,37 @@ class AcademicEventSerializer(serializers.ModelSerializer):
         return self.get_seats_remaining(obj) > 0
 
     def validate(self, attrs):
-        start_dt = attrs.get("start_datetime", getattr(self.instance, "start_datetime", None))
+        start_dt = attrs.get(
+            "start_datetime", getattr(self.instance, "start_datetime", None)
+        )
         end_dt = attrs.get("end_datetime", getattr(self.instance, "end_datetime", None))
-        deadline = attrs.get("registration_deadline", getattr(self.instance, "registration_deadline", None))
+        deadline = attrs.get(
+            "registration_deadline",
+            getattr(self.instance, "registration_deadline", None),
+        )
 
         if start_dt and end_dt and end_dt < start_dt:
             raise serializers.ValidationError(
-                {"end_datetime": "End date/time cannot be earlier than start date/time."}
+                {
+                    "end_datetime": "End date/time cannot be earlier than start date/time."
+                }
             )
         if deadline and start_dt and deadline > start_dt:
             raise serializers.ValidationError(
-                {"registration_deadline": "Registration deadline cannot be after event start time."}
+                {
+                    "registration_deadline": "Registration deadline cannot be after event start time."
+                }
             )
         return attrs
-
-
 
 
 class AcademicEventRegistrationSerializer(serializers.ModelSerializer):
     event_code = serializers.CharField(source="event.event_code", read_only=True)
     event_title = serializers.CharField(source="event.title", read_only=True)
     event_type = serializers.CharField(source="event.event_type", read_only=True)
-    event_start_datetime = serializers.DateTimeField(source="event.start_datetime", read_only=True)
+    event_start_datetime = serializers.DateTimeField(
+        source="event.start_datetime", read_only=True
+    )
 
     class Meta:
         model = AcademicEventRegistration
@@ -332,7 +387,10 @@ class AcademicEventRegistrationSerializer(serializers.ModelSerializer):
         email = attrs.get("participant_email", "").strip().lower()
 
         if not self.instance and event:
-            if not event.is_active or event.status != AcademicEvent.EventStatus.UPCOMING:
+            if (
+                not event.is_active
+                or event.status != AcademicEvent.EventStatus.UPCOMING
+            ):
                 raise serializers.ValidationError(
                     {"event": "Registrations are closed for this event."}
                 )
@@ -356,10 +414,13 @@ class AcademicEventRegistrationSerializer(serializers.ModelSerializer):
                 event=event, participant_email__iexact=email
             ).exists():
                 raise serializers.ValidationError(
-                    {"participant_email": "This email is already registered for this event."}
+                    {
+                        "participant_email": "This email is already registered for this event."
+                    }
                 )
 
         return attrs
+
 
 class GovtTrainingProgrammeSerializer(serializers.ModelSerializer):
     is_deadline_passed = serializers.SerializerMethodField()
@@ -420,9 +481,6 @@ class GovtTrainingProgrammeSerializer(serializers.ModelSerializer):
         return attrs
 
 
-
-
-
 class CampusEventRequestSerializer(serializers.ModelSerializer):
     linked_event_code = serializers.CharField(
         source="linked_event.event_code", read_only=True, default=None
@@ -471,18 +529,23 @@ class CampusEventRequestSerializer(serializers.ModelSerializer):
 
     def validate_expected_participants(self, value):
         if value < 1:
-            raise serializers.ValidationError("Expected participants must be at least 1.")
+            raise serializers.ValidationError(
+                "Expected participants must be at least 1."
+            )
 
         return value
+
+
 class CampusEventRequestReviewSerializer(serializers.Serializer):
     """Used by Admin to approve, schedule, or reject a college's campus event request."""
+
     status = serializers.ChoiceField(
-    choices=CampusEventRequest.RequestStatus.choices,
-    required=True,
+        choices=CampusEventRequest.RequestStatus.choices,
+        required=True,
     )
     admin_remarks = serializers.CharField(required=False, allow_blank=True, default="")
     linked_event = serializers.PrimaryKeyRelatedField(
-    queryset=AcademicEvent.objects.all(),
-    required=False,
-    allow_null=True,
+        queryset=AcademicEvent.objects.all(),
+        required=False,
+        allow_null=True,
     )

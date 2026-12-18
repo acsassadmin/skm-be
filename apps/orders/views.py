@@ -1,35 +1,39 @@
 from decimal import Decimal, InvalidOperation
-from rest_framework import status
-from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
-from datetime import datetime
+
+from catalogue.models import Product
+from core.cache_constants import *
+from core.cache_hooks import *
+from core.schema import auto_schema
 from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from drf_spectacular.utils import inline_serializer
+
 # from utils.permissions import HasModulePermission
 from orders.models import Coupon
 from orders.serializers import *
-from utils.pagination import StandardPagination
-from utils.responses import error_response, success_response
-from .models import Refund, ReturnRequest
-from .utils.ordercalculation import *
+from orders.services.report_service import *
+from rest_framework import serializers, status
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+
 from utils.filters import *
+from utils.pagination import StandardPagination
+from utils.permissions import *
+from utils.responses import error_response, success_response
+
+from .models import Cart, CartItem, Coupon, Refund, ReturnRequest
+from .serializers import *
+from .utils.ordercalculation import *
 from .utils.report_filters import *
 from .utils.returnandrefund import *
-from django.shortcuts import get_object_or_404
-from django.utils import timezone
-from catalogue.models import Product
-from .models import Cart, CartItem, Coupon
-from .serializers import *
-from core.schema import auto_schema
-from core.cache_hooks import *
-from core.cache_constants import *
-from drf_spectacular.utils import inline_serializer
-from rest_framework import serializers
-from utils.permissions import *
-from orders.services.report_service import *
+
 
 def is_orders_staff(user) -> bool:
-    return bool(user and user.is_authenticated and (user.is_superuser or user.has_role("ADMIN")))
+    return bool(
+        user and user.is_authenticated and (user.is_superuser or user.has_role("ADMIN"))
+    )
 
 
 class CouponView(APIView):
@@ -52,17 +56,25 @@ class CouponView(APIView):
     @CacheHook.cache_api_response(
         namespace=CacheKeys.COUPONS,
         timeout=CacheTTL.MEDIUM,
-        scope_func=lambda req: "orders_staff" if is_orders_staff(req.user) else "public",
+        scope_func=lambda req: (
+            "orders_staff" if is_orders_staff(req.user) else "public"
+        ),
     )
     def get(self, request):
         coupon_id = request.query_params.get("id")
         if coupon_id:
             coupon = Coupon.objects.filter(id=coupon_id).first()
             if not coupon:
-                return error_response(message="Coupon not found.", status_code=status.HTTP_404_NOT_FOUND)
+                return error_response(
+                    message="Coupon not found.", status_code=status.HTTP_404_NOT_FOUND
+                )
             return success_response(data=CouponSerializer(coupon).data)
 
-        qs = Coupon.objects.all() if is_orders_staff(request.user) else Coupon.objects.filter(is_active=True)
+        qs = (
+            Coupon.objects.all()
+            if is_orders_staff(request.user)
+            else Coupon.objects.filter(is_active=True)
+        )
         search = request.query_params.get("search")
         if search:
             qs = qs.filter(code__icontains=search)
@@ -70,7 +82,8 @@ class CouponView(APIView):
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(qs, request, view=self)
         return paginator.get_paginated_response(
-            CouponSerializer(page, many=True).data, message="Coupons retrieved successfully."
+            CouponSerializer(page, many=True).data,
+            message="Coupons retrieved successfully.",
         )
 
     @auto_schema(
@@ -103,7 +116,9 @@ class CouponView(APIView):
         coupon_id = request.query_params.get("id")
         coupon = Coupon.objects.filter(id=coupon_id).first()
         if not coupon:
-            return error_response(message="Coupon not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Coupon not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
         serializer = CouponSerializer(coupon, data=request.data, partial=True)
         try:
@@ -113,7 +128,10 @@ class CouponView(APIView):
 
         serializer.save()
         CacheHook.bump_version(CacheKeys.COUPONS)
-        return success_response(data=serializer.data, message="Coupon updated successfully.")
+        return success_response(
+            data=serializer.data, message="Coupon updated successfully."
+        )
+
     @auto_schema(
         summary="Delete a coupon",
         params={"id*": int},
@@ -122,7 +140,9 @@ class CouponView(APIView):
         coupon_id = request.query_params.get("id")
         coupon = Coupon.objects.filter(id=coupon_id).first()
         if not coupon:
-            return error_response(message="Coupon not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Coupon not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
         coupon.delete()
         CacheHook.bump_version(CacheKeys.COUPONS)
@@ -131,7 +151,9 @@ class CouponView(APIView):
 
 class CouponValidateView(APIView):
     """Allows customers/dealers to preview discount on a cart subtotal before checkout."""
+
     permission_classes = [IsAuthenticated]
+
     @auto_schema(
         summary="Validate a coupon code against a cart subtotal",
         request=inline_serializer(
@@ -155,15 +177,22 @@ class CouponValidateView(APIView):
         try:
             subtotal = Decimal(str(raw_subtotal))
         except InvalidOperation:
-            return error_response(errors={"subtotal": "Invalid numeric subtotal."}, message="Validation failed.")
+            return error_response(
+                errors={"subtotal": "Invalid numeric subtotal."},
+                message="Validation failed.",
+            )
 
         coupon = Coupon.objects.filter(code__iexact=code).first()
         if not coupon:
-            return error_response(message="Invalid coupon code.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Invalid coupon code.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
         is_valid, reason = coupon.is_valid_for_amount(subtotal)
         if not is_valid:
-            return error_response(message=reason, status_code=status.HTTP_400_BAD_REQUEST)
+            return error_response(
+                message=reason, status_code=status.HTTP_400_BAD_REQUEST
+            )
 
         discount = coupon.calculate_discount(subtotal)
         return success_response(
@@ -264,7 +293,11 @@ class CartView(APIView):
         # 1. Handle item quantity update if provided
         item_id = request.query_params.get("id") or data.get("item_id")
         if item_id is not None:
-            cart_item = CartItem.objects.filter(id=item_id, cart=cart).select_related("product").first()
+            cart_item = (
+                CartItem.objects.filter(id=item_id, cart=cart)
+                .select_related("product")
+                .first()
+            )
             if not cart_item:
                 return error_response(
                     errors={"id": ["Cart item not found."]},
@@ -275,7 +308,9 @@ class CartView(APIView):
             quantity = data.get("quantity")
             if quantity is None:
                 return error_response(
-                    errors={"quantity": ["Quantity is required when updating an item."]},
+                    errors={
+                        "quantity": ["Quantity is required when updating an item."]
+                    },
                     message="Validation failed.",
                 )
 
@@ -302,7 +337,9 @@ class CartView(APIView):
                 cart.save(update_fields=["applied_coupon", "updated_at"])
             else:
                 now = timezone.now()
-                coupon = Coupon.objects.filter(code__iexact=raw_code, is_active=True).first()
+                coupon = Coupon.objects.filter(
+                    code__iexact=raw_code, is_active=True
+                ).first()
                 if not coupon:
                     return error_response(
                         errors={"coupon_code": ["Invalid or inactive coupon code."]},
@@ -377,7 +414,11 @@ class OrderView(APIView):
     pagination_class = StandardPagination
 
     def _base_queryset(self, request):
-        qs = Order.objects.select_related("invoice").prefetch_related("items", "items__product").order_by("-created_at")
+        qs = (
+            Order.objects.select_related("invoice")
+            .prefetch_related("items", "items__product")
+            .order_by("-created_at")
+        )
         if request.user.is_staff or request.user.is_superuser:
             return qs
         return qs.filter(user=request.user)
@@ -471,7 +512,8 @@ class OrderView(APIView):
         serializer.save()
         shipping_override = (
             Decimal(str(request.data["shipping_amount"]))
-            if "shipping_amount" in request.data and request.data["shipping_amount"] is not None
+            if "shipping_amount" in request.data
+            and request.data["shipping_amount"] is not None
             else None
         )
         recalculate_order_totals(order, shipping_amount=shipping_override)
@@ -542,7 +584,12 @@ class OrderItemView(APIView):
         filtered_qs = apply_search_and_filters(
             qs,
             request,
-            search_fields=["product_name", "product_sku", "hsn_code", "order__order_number"],
+            search_fields=[
+                "product_name",
+                "product_sku",
+                "hsn_code",
+                "order__order_number",
+            ],
             filter_fields={
                 "order_id": "order_id",
                 "product_id": "product_id",
@@ -571,7 +618,9 @@ class OrderItemView(APIView):
         quantity = int(request.data.get("quantity", 1))
 
         try:
-            item = add_or_update_order_item(order=order, product=product, quantity=quantity)
+            item = add_or_update_order_item(
+                order=order, product=product, quantity=quantity
+            )
         except ValueError as exc:
             return error_response(
                 errors={"detail": str(exc)},
@@ -635,6 +684,7 @@ class OrderItemView(APIView):
             status_code=status.HTTP_200_OK,
         )
 
+
 class OrderHistoryView(APIView):
     """
     GET: Retrieve order history for the logged-in user.
@@ -692,24 +742,35 @@ class OrderHistoryView(APIView):
 
 def is_admin_user(user):
     return bool(user and user.is_authenticated and (user.is_staff or user.is_superuser))
+
+
 class ReturnRequestView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         return_id = request.query_params.get("id")
         if return_id:
-            qs = ReturnRequest.objects.select_related("order").prefetch_related("items__order_item")
+            qs = ReturnRequest.objects.select_related("order").prefetch_related(
+                "items__order_item"
+            )
             if not is_admin_user(request.user):
                 qs = qs.filter(order__user=request.user)
             return_req = qs.filter(id=return_id).first()
             if not return_req:
-                return error_response(message="Return request not found.", status_code=status.HTTP_404_NOT_FOUND)
+                return error_response(
+                    message="Return request not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
             return success_response(
-                data=ReturnRequestSerializer(return_req, context={"request": request}).data,
+                data=ReturnRequestSerializer(
+                    return_req, context={"request": request}
+                ).data,
                 message="Return request retrieved successfully.",
             )
 
-        queryset = ReturnRequest.objects.select_related("order").prefetch_related("items__order_item")
+        queryset = ReturnRequest.objects.select_related("order").prefetch_related(
+            "items__order_item"
+        )
         if not is_admin_user(request.user):
             queryset = queryset.filter(order__user=request.user)
 
@@ -733,18 +794,27 @@ class ReturnRequestView(APIView):
 
         paginator = StandardPagination()
         page = paginator.paginate_queryset(queryset, request)
-        serializer = ReturnRequestSerializer(page, many=True, context={"request": request})
+        serializer = ReturnRequestSerializer(
+            page, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(serializer.data)
 
     def post(self, request):
-        serializer = ReturnRequestSerializer(data=request.data, context={"request": request})
+        serializer = ReturnRequestSerializer(
+            data=request.data, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
-            return error_response(errors=e.detail, message="Return request creation failed.")
+            return error_response(
+                errors=e.detail, message="Return request creation failed."
+            )
 
         order = serializer.validated_data["order"]
-        if not is_admin_user(request.user) and getattr(order, "user_id", None) != request.user.id:
+        if (
+            not is_admin_user(request.user)
+            and getattr(order, "user_id", None) != request.user.id
+        ):
             return error_response(
                 message="You do not have permission to create a return for this order.",
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -760,7 +830,10 @@ class ReturnRequestView(APIView):
     def put(self, request):
         return_id = request.query_params.get("id")
         if not return_id:
-            return error_response(message="Return request id is required.", status_code=status.HTTP_400_BAD_REQUEST)
+            return error_response(
+                message="Return request id is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
 
         return_req = (
             ReturnRequest.objects.select_related("order")
@@ -769,16 +842,26 @@ class ReturnRequestView(APIView):
             .first()
         )
         if not return_req:
-            return error_response(message="Return request not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Return request not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
 
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
-        serializer = ReturnRequestSerializer(return_req, data=request.data, partial=True, context={"request": request})
+        serializer = ReturnRequestSerializer(
+            return_req, data=request.data, partial=True, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
-            return error_response(errors=e.detail, message="Return request update failed.")
+            return error_response(
+                errors=e.detail, message="Return request update failed."
+            )
 
         data = serializer.validated_data
         target_status = data.get("status", return_req.status)
@@ -801,7 +884,10 @@ class ReturnRequestView(APIView):
             )
         else:
             return_req = serializer.save()
-            if data.get("status") == ReturnRequest.Status.REQUESTED and return_req.completed_at is not None:
+            if (
+                data.get("status") == ReturnRequest.Status.REQUESTED
+                and return_req.completed_at is not None
+            ):
                 return_req.completed_at = None
                 return_req.save(update_fields=["completed_at", "updated_at"])
 
@@ -812,21 +898,30 @@ class ReturnRequestView(APIView):
 
     def delete(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         return_id = request.query_params.get("id")
         if not return_id:
-            return error_response(message="Return request id is required.", status_code=status.HTTP_400_BAD_REQUEST)
+            return error_response(
+                message="Return request id is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
 
         return_req = ReturnRequest.objects.filter(id=return_id).first()
         if not return_req:
-            return error_response(message="Return request not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Return request not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
 
         return_req.delete()
         return success_response(message="Return request deleted successfully.")
 
 
-class RefundView(APIView):   
+class RefundView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -837,7 +932,9 @@ class RefundView(APIView):
                 qs = qs.filter(order__user=request.user)
             refund = qs.filter(id=refund_id).first()
             if not refund:
-                return error_response(message="Refund not found.", status_code=status.HTTP_404_NOT_FOUND)
+                return error_response(
+                    message="Refund not found.", status_code=status.HTTP_404_NOT_FOUND
+                )
             return success_response(
                 data=RefundSerializer(refund, context={"request": request}).data,
                 message="Refund retrieved successfully.",
@@ -871,7 +968,10 @@ class RefundView(APIView):
 
     def post(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = RefundSerializer(data=request.data, context={"request": request})
         try:
@@ -895,17 +995,31 @@ class RefundView(APIView):
 
     def put(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         refund_id = request.query_params.get("id")
         if not refund_id:
-            return error_response(message="Refund id is required.", status_code=status.HTTP_400_BAD_REQUEST)
+            return error_response(
+                message="Refund id is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
 
-        refund = Refund.objects.select_related("order", "return_request").filter(id=refund_id).first()
+        refund = (
+            Refund.objects.select_related("order", "return_request")
+            .filter(id=refund_id)
+            .first()
+        )
         if not refund:
-            return error_response(message="Refund not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Refund not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
-        serializer = RefundSerializer(refund, data=request.data, partial=True, context={"request": request})
+        serializer = RefundSerializer(
+            refund, data=request.data, partial=True, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
@@ -942,26 +1056,38 @@ class RefundView(APIView):
 
     def delete(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         refund_id = request.query_params.get("id")
         if not refund_id:
-            return error_response(message="Refund id is required.", status_code=status.HTTP_400_BAD_REQUEST)
+            return error_response(
+                message="Refund id is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
 
         refund = Refund.objects.filter(id=refund_id).first()
         if not refund:
-            return error_response(message="Refund not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Refund not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
         refund.delete()
         return success_response(message="Refund deleted successfully.")
-    
+
+
 class SalesAnalyticsReportView(APIView):
     """
     GET /api/orders/reports/sales/?period=monthly|quarterly|annual
     GET /api/orders/reports/sales/?start_date=2026-11-01&end_date=2026-11-21
     """
 
-    permission_classes = [IsAuthenticated, HasModulePermission.for_module("Orders", "is_view")]
+    permission_classes = [
+        IsAuthenticated,
+        HasModulePermission.for_module("Orders", "is_view"),
+    ]
 
     @auto_schema(
         summary="Get Sales & Revenue Analytics Report (monthly, quarterly, annual, or custom)",
@@ -971,7 +1097,9 @@ class SalesAnalyticsReportView(APIView):
             "end_date": str,
         },
     )
-    @CacheHook.cache_api_response(namespace=CacheKeys.SALES_REPORTS, timeout=CacheTTL.MEDIUM)
+    @CacheHook.cache_api_response(
+        namespace=CacheKeys.SALES_REPORTS, timeout=CacheTTL.MEDIUM
+    )
     def get(self, request):
         parsed, err = validate_report_params(request)
         if err:
@@ -1021,12 +1149,18 @@ class SalesReportExportView(APIView):
             start_date=parsed["start_date"],
             end_date=parsed["end_date"],
         )
-        filename_base = f"SKM_Sales_Report_{report_data['start_date']}_to_{report_data['end_date']}"
+        filename_base = (
+            f"SKM_Sales_Report_{report_data['start_date']}_to_{report_data['end_date']}"
+        )
 
         if parsed["format"] == "pdf":
             pdf_buffer = export_sales_report_pdf(report_data)
-            response = HttpResponse(pdf_buffer.getvalue(), content_type="application/pdf")
-            response["Content-Disposition"] = f'attachment; filename="{filename_base}.pdf"'
+            response = HttpResponse(
+                pdf_buffer.getvalue(), content_type="application/pdf"
+            )
+            response["Content-Disposition"] = (
+                f'attachment; filename="{filename_base}.pdf"'
+            )
             return response
 
         xlsx_buffer = export_sales_report_excel(report_data)
@@ -1036,4 +1170,3 @@ class SalesReportExportView(APIView):
         )
         response["Content-Disposition"] = f'attachment; filename="{filename_base}.xlsx"'
         return response
-

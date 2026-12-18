@@ -1,22 +1,30 @@
+import os
+
 from core.schema import auto_schema
+from django.db.models import Q
+from django.shortcuts import render
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
-from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
-from django.db.models import  Q 
-from django.shortcuts import render
-import os
+
+from apps.projectsandinternship.services.certificates_service import (
+    build_internship_certificate_pdf,
+)
+from utils.filters import apply_search_and_filters
+from utils.pagination import StandardPagination
+from utils.responses import error_response, success_response
 
 from .models import *
 from .serializers import *
-from apps.projectsandinternship.services.certificates_service import build_internship_certificate_pdf
-from utils.responses import success_response, error_response
-from utils.filters import apply_search_and_filters
-from utils.pagination import StandardPagination
+
 
 def is_admin_user(user) -> bool:
-    return bool(user and user.is_authenticated and (user.is_superuser or user.has_role("ADMIN")))
+    return bool(
+        user and user.is_authenticated and (user.is_superuser or user.has_role("ADMIN"))
+    )
+
 
 def is_mentor_user(user):
     """Checks whether the logged-in user is linked to a Mentor profile or has MENTOR role."""
@@ -27,6 +35,7 @@ def is_mentor_user(user):
         or Mentor.objects.filter(email__iexact=user.email, is_active=True).exists()
         or (hasattr(user, "has_role") and user.has_role("MENTOR"))
     )
+
 
 def can_mark_attendance(user, registration):
     """Admin can mark any intern; Mentor can mark interns assigned to them."""
@@ -42,6 +51,7 @@ def can_mark_attendance(user, registration):
         and registration.assigned_mentor.email.lower() == user.email.lower()
     )
 
+
 class InternshipProgramView(APIView):
     """
     GET    /api/internships/programs/         -> List active programs (or ?id= for single)
@@ -51,10 +61,12 @@ class InternshipProgramView(APIView):
     """
 
     parser_classes = [JSONParser, MultiPartParser, FormParser]
+
     def get_authenticators(self):
-        if getattr(self.request, "method", None) == 'GET':
-            return[]
+        if getattr(self.request, "method", None) == "GET":
+            return []
         return super().get_authenticators()
+
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
@@ -82,7 +94,10 @@ class InternshipProgramView(APIView):
 
         # qs = InternshipProgram.objects.all().order_by("-created_at")
         qs = InternshipProgram.objects.filter(is_active=True).order_by("-created_at")
-        if not (request.user.is_authenticated and (request.user.is_superuser or request.user.has_role("ADMIN"))):
+        if not (
+            request.user.is_authenticated
+            and (request.user.is_superuser or request.user.has_role("ADMIN"))
+        ):
             qs = qs.filter(is_active=True)
 
         qs = apply_search_and_filters(
@@ -383,9 +398,8 @@ class InternshipRegistrationView(APIView):
                     status_code=status.HTTP_400_BAD_REQUEST,
                 )
         obj.delete()
-        return success_response(
-            message="Internship registration removed successfully."
-        )
+        return success_response(message="Internship registration removed successfully.")
+
 
 class InternshipAttendanceView(APIView):
     """View and mark daily internship attendance (GET for student/mentor/admin, PUT for mentor/admin)."""
@@ -528,13 +542,12 @@ class InternshipAttendanceView(APIView):
             updated_records.append(record)
 
         InternshipAttendance.objects.bulk_update(
-            updated_records, ["status", "remarks", "marked_by", "marked_at", "updated_at"]
+            updated_records,
+            ["status", "remarks", "marked_by", "marked_at", "updated_at"],
         )
 
         return success_response(
-            data=InternshipAttendanceSerializer(
-                updated_records, many=is_many
-            ).data
+            data=InternshipAttendanceSerializer(updated_records, many=is_many).data
             if is_many
             else InternshipAttendanceSerializer(updated_records[0]).data,
             message="Attendance marked successfully.",
@@ -654,7 +667,9 @@ class InternshipCertificateView(APIView):
 
         if registration.status != InternshipRegistration.ApplicationStatus.COMPLETED:
             return error_response(
-                errors={"status": "Internship must be marked COMPLETED before issuing a certificate."},
+                errors={
+                    "status": "Internship must be marked COMPLETED before issuing a certificate."
+                },
                 message="Certificate cannot be generated.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
@@ -735,9 +750,8 @@ class VerifyInternshipCertificateView(APIView):
 
     def _wants_json(self, request):
         accept = request.headers.get("Accept", "")
-        return (
-            request.query_params.get("format") == "json"
-            or ("application/json" in accept and "text/html" not in accept)
+        return request.query_params.get("format") == "json" or (
+            "application/json" in accept and "text/html" not in accept
         )
 
     def get(self, request, token):
@@ -790,11 +804,11 @@ class VerifyInternshipCertificateView(APIView):
         data = InternshipCertificateSerializer(cert, context={"request": request}).data
         data["is_valid"] = True
 
-         # <-- Added: Resolve single video link (uploaded file takes priority over external URL)
+        # <-- Added: Resolve single video link (uploaded file takes priority over external URL)
         data["resolved_activity_video"] = (
             data.get("activity_video_file") or data.get("activity_video_url") or None
         )
-        
+
         if self._wants_json(request):
             return success_response(
                 data=data,

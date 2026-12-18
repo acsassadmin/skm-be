@@ -1,9 +1,11 @@
-from rest_framework import serializers
 import re
+
+from rest_framework import serializers
+
 from .models import *
 
-
 GSTIN_REGEX = r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$"
+
 
 class PaymentSettingPublicSerializer(serializers.ModelSerializer):
     """Returned to customers/public at checkout (hides internal admin flags)."""
@@ -68,12 +70,14 @@ class AdminVerifyPaymentSerializer(serializers.Serializer):
 
 class PaymentTransactionSerializer(serializers.ModelSerializer):
     order_number = serializers.CharField(source="order.order_number", read_only=True)
-    order_payment_status = serializers.CharField(source="order.payment_status", read_only=True)
+    order_payment_status = serializers.CharField(
+        source="order.payment_status", read_only=True
+    )
     customer_email = serializers.EmailField(source="user.email", read_only=True)
     verified_by_email = serializers.EmailField(
         source="verified_by.email", read_only=True, default=None
     )
-    
+
     has_invoice = serializers.SerializerMethodField()
     invoice_number = serializers.SerializerMethodField()
 
@@ -102,7 +106,7 @@ class PaymentTransactionSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        
+
     def get_has_invoice(self, obj):
         return hasattr(obj, "invoice")
 
@@ -136,7 +140,9 @@ class InvoiceConfigurationSerializer(serializers.ModelSerializer):
 
         if gstin:
             if not re.match(GSTIN_REGEX, gstin):
-                raise serializers.ValidationError({"gstin": "Invalid 15-character Indian GSTIN format."})
+                raise serializers.ValidationError(
+                    {"gstin": "Invalid 15-character Indian GSTIN format."}
+                )
             attrs["gstin"] = gstin
             # Auto-extract 2-digit state code from GSTIN (e.g., '33' for Tamil Nadu)
             attrs["company_state_code"] = gstin[:2]
@@ -175,7 +181,9 @@ class InvoiceGenerateSerializer(serializers.Serializer):
                 )
             if not company:
                 raise serializers.ValidationError(
-                    {"buyer_company_name": "Company name is required when providing a GSTIN."}
+                    {
+                        "buyer_company_name": "Company name is required when providing a GSTIN."
+                    }
                 )
 
         # Clear B2B fields if customer selected 'Without GST'
@@ -189,7 +197,9 @@ class InvoiceDetailSerializer(serializers.ModelSerializer):
     """Read-only serializer representing a generated invoice."""
 
     order_number = serializers.CharField(source="order.order_number", read_only=True)
-    transaction_number = serializers.CharField(source="transaction.transaction_number", read_only=True)
+    transaction_number = serializers.CharField(
+        source="transaction.transaction_number", read_only=True
+    )
     items = serializers.SerializerMethodField()
 
     class Meta:

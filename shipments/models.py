@@ -1,9 +1,9 @@
 from urllib.parse import quote
+
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from orders.models import Order, ReturnRequest
-
 
 COURIER_TRACKING_TEMPLATES = {
     "dtdc": "https://www.dtdc.com/trackshipment{awb}",
@@ -104,7 +104,8 @@ class Shipment(models.Model):
 
         now = timezone.now()
         if (
-            self.status in {
+            self.status
+            in {
                 self.ShipmentStatus.PICKED_UP,
                 self.ShipmentStatus.IN_TRANSIT,
                 self.ShipmentStatus.OUT_FOR_DELIVERY,
@@ -135,20 +136,30 @@ class Shipment(models.Model):
                 Order.Status.PROCESSING,
             }:
                 new_status = Order.Status.SHIPPED
-            elif self.status == self.ShipmentStatus.DELIVERED and order.status != Order.Status.DELIVERED:
+            elif (
+                self.status == self.ShipmentStatus.DELIVERED
+                and order.status != Order.Status.DELIVERED
+            ):
                 new_status = Order.Status.DELIVERED
-            elif self.status == self.ShipmentStatus.RTO_DELIVERED and order.status not in {
-                Order.Status.CANCELLED,
-                Order.Status.REFUNDED,
-                Order.Status.RETURNED,
-            }:
+            elif (
+                self.status == self.ShipmentStatus.RTO_DELIVERED
+                and order.status
+                not in {
+                    Order.Status.CANCELLED,
+                    Order.Status.REFUNDED,
+                    Order.Status.RETURNED,
+                }
+            ):
                 new_status = Order.Status.RETURNED
 
             if new_status:
                 order.status = new_status
                 order.save(update_fields=["status", "updated_at"])
 
-        elif self.shipment_type == self.ShipmentType.RETURN_PICKUP and self.return_request:
+        elif (
+            self.shipment_type == self.ShipmentType.RETURN_PICKUP
+            and self.return_request
+        ):
             ret = self.return_request
             new_ret_status = None
             if self.status in {
@@ -161,7 +172,10 @@ class Shipment(models.Model):
                 ReturnRequest.Status.APPROVED,
             }:
                 new_ret_status = ReturnRequest.Status.PICKUP_SCHEDULED
-            elif self.status == self.ShipmentStatus.DELIVERED and ret.status == ReturnRequest.Status.PICKUP_SCHEDULED:
+            elif (
+                self.status == self.ShipmentStatus.DELIVERED
+                and ret.status == ReturnRequest.Status.PICKUP_SCHEDULED
+            ):
                 new_ret_status = ReturnRequest.Status.RECEIVED
 
             if new_ret_status:

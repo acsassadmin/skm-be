@@ -1,12 +1,12 @@
 import json
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
+
 import openpyxl
-from openpyxl.styles import Font, PatternFill
+from catalogue.models import Category, InventoryLog, Product
 from django.db import transaction
 from django.utils.text import slugify
-from catalogue.models import InventoryLog
-from catalogue.models import Category, Product
+from openpyxl.styles import Font, PatternFill
 
 EXCEL_HEADERS = [
     "sku",
@@ -28,14 +28,22 @@ EXCEL_HEADERS = [
 ]
 
 FIELD_GUIDANCE = [
-    ("sku", "Yes", "Unique product SKU (e.g., SKM-IOT-001). Existing SKUs will be updated."),
+    (
+        "sku",
+        "Yes",
+        "Unique product SKU (e.g., SKM-IOT-001). Existing SKUs will be updated.",
+    ),
     ("name", "Yes", "Product title (max 200 characters)."),
     ("category_name", "Yes", "Category name. Auto-created if it does not exist yet."),
     ("brand", "No", "Brand or manufacturer name (max 100 characters)."),
     ("hsn_code", "No", "GST HSN code (max 20 characters, e.g., 85423100)."),
     ("short_description", "No", "Short card summary (max 300 characters)."),
     ("description", "Yes", "Full product description."),
-    ("specifications", "No", 'JSON object ({"MCU": "ESP32"}) or semicolon pairs (MCU: ESP32; Voltage: 5V).'),
+    (
+        "specifications",
+        "No",
+        'JSON object ({"MCU": "ESP32"}) or semicolon pairs (MCU: ESP32; Voltage: 5V).',
+    ),
     ("customer_price", "Yes", "Retail price for customers (e.g., 2499.00)."),
     ("dealer_price", "Yes", "Wholesale price for dealers (e.g., 1850.00)."),
     ("gst_rate", "No", "GST percentage (defaults to 18.00)."),
@@ -49,7 +57,9 @@ FIELD_GUIDANCE = [
 
 def _style_header_row(ws, col_count: int):
     header_font = Font(bold=True, color="FFFFFF")
-    header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+    header_fill = PatternFill(
+        start_color="1E3A8A", end_color="1E3A8A", fill_type="solid"
+    )
     for col_idx in range(1, col_count + 1):
         cell = ws.cell(row=1, column=col_idx)
         cell.font = header_font
@@ -97,24 +107,26 @@ def generate_product_import_template() -> BytesIO:
     ws.append(EXCEL_HEADERS)
     _style_header_row(ws, len(EXCEL_HEADERS))
 
-    ws.append([
-        "SKM-SAMPLE-001",
-        "Arduino Uno R3 Development Board",
-        "Development Boards",
-        "Arduino",
-        "85423100",
-        "ATmega328P microcontroller board for academic & prototyping use.",
-        "Complete Arduino Uno R3 kit with USB cable and pin headers.",
-        '{"Microcontroller": "ATmega328P", "Operating Voltage": "5V"}',
-        550.00,
-        420.00,
-        18.00,
-        100,
-        10,
-        12,
-        "TRUE",
-        "TRUE",
-    ])
+    ws.append(
+        [
+            "SKM-SAMPLE-001",
+            "Arduino Uno R3 Development Board",
+            "Development Boards",
+            "Arduino",
+            "85423100",
+            "ATmega328P microcontroller board for academic & prototyping use.",
+            "Complete Arduino Uno R3 kit with USB cable and pin headers.",
+            '{"Microcontroller": "ATmega328P", "Operating Voltage": "5V"}',
+            550.00,
+            420.00,
+            18.00,
+            100,
+            10,
+            12,
+            "TRUE",
+            "TRUE",
+        ]
+    )
     _auto_fit_columns(ws, max_width=45)
 
     # Sheet 2: Instructions & Column Guidance
@@ -141,26 +153,32 @@ def export_products_from_db(queryset=None) -> BytesIO:
     ws.append(EXCEL_HEADERS)
     _style_header_row(ws, len(EXCEL_HEADERS))
 
-    products = queryset if queryset is not None else Product.objects.select_related("category").all()
+    products = (
+        queryset
+        if queryset is not None
+        else Product.objects.select_related("category").all()
+    )
     for p in products:
-        ws.append([
-            p.sku,
-            p.name,
-            p.category.name,
-            p.brand,
-            p.hsn_code,
-            p.short_description,
-            p.description,
-            json.dumps(p.specifications) if p.specifications else "{}",
-            float(p.customer_price),
-            float(p.dealer_price),
-            float(p.gst_rate),
-            p.stock_quantity,
-            p.low_stock_threshold,
-            p.warranty_months,
-            "TRUE" if p.is_featured else "FALSE",
-            "TRUE" if p.is_active else "FALSE",
-        ])
+        ws.append(
+            [
+                p.sku,
+                p.name,
+                p.category.name,
+                p.brand,
+                p.hsn_code,
+                p.short_description,
+                p.description,
+                json.dumps(p.specifications) if p.specifications else "{}",
+                float(p.customer_price),
+                float(p.dealer_price),
+                float(p.gst_rate),
+                p.stock_quantity,
+                p.low_stock_threshold,
+                p.warranty_months,
+                "TRUE" if p.is_featured else "FALSE",
+                "TRUE" if p.is_active else "FALSE",
+            ]
+        )
 
     _auto_fit_columns(ws, max_width=45)
 
@@ -180,7 +198,14 @@ def import_products_from_excel(file_obj, performed_by=None) -> dict:
         raise ValueError("Excel file has no product rows to import.")
 
     raw_headers = [str(h).strip().lower() if h is not None else "" for h in rows[0]]
-    required_cols = {"sku", "name", "category_name", "description", "customer_price", "dealer_price"}
+    required_cols = {
+        "sku",
+        "name",
+        "category_name",
+        "description",
+        "customer_price",
+        "dealer_price",
+    }
     missing_cols = required_cols - set(raw_headers)
     if missing_cols:
         raise ValueError(f"Missing required columns: {', '.join(sorted(missing_cols))}")
@@ -208,7 +233,13 @@ def import_products_from_excel(file_obj, performed_by=None) -> dict:
         cat_name = str(get_val(row, "category_name", "")).strip()
 
         if not sku or not name or not cat_name:
-            errors.append({"row": row_num, "sku": sku, "error": "sku, name, and category_name are required."})
+            errors.append(
+                {
+                    "row": row_num,
+                    "sku": sku,
+                    "error": "sku, name, and category_name are required.",
+                }
+            )
             continue
 
         try:
@@ -220,7 +251,9 @@ def import_products_from_excel(file_obj, performed_by=None) -> dict:
             warranty = int(get_val(row, "warranty_months", 12) or 12)
             specs = _parse_specs(get_val(row, "specifications", "{}"))
         except (InvalidOperation, ValueError, TypeError, json.JSONDecodeError) as exc:
-            errors.append({"row": row_num, "sku": sku, "error": f"Invalid field format: {str(exc)}"})
+            errors.append(
+                {"row": row_num, "sku": sku, "error": f"Invalid field format: {exc!s}"}
+            )
             continue
 
         description = str(get_val(row, "description", name)).strip()
@@ -260,7 +293,7 @@ def import_products_from_excel(file_obj, performed_by=None) -> dict:
 
             existing = Product.objects.filter(sku__iexact=sku).first()
             if existing:
-                old_stock=existing.stock_quantity
+                old_stock = existing.stock_quantity
                 for field, value in defaults.items():
                     setattr(existing, field, value)
                 existing.save()

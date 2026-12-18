@@ -1,5 +1,5 @@
-from rest_framework.permissions import BasePermission
 from accounts.models import RoleModulePermission
+from rest_framework.permissions import BasePermission
 
 
 class HasModulePermission(BasePermission):
@@ -7,6 +7,7 @@ class HasModulePermission(BasePermission):
     Usage:
         permission_classes = [IsAuthenticated, HasModulePermission.for_module("Catalogue", "is_upload")]
     """
+
     module_name = ""
     action = "is_view"
     message = "You do not have permission to perform this action."

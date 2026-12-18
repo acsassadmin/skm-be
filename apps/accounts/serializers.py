@@ -1,6 +1,6 @@
-from django.db import transaction
-from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.db import transaction
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -8,12 +8,13 @@ from .models import *
 
 User = get_user_model()
 
+
 class RoleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Role
         fields = "__all__"
         read_only_fields = ["id", "created_at"]
-        
+
     def validate(self, attrs):
         name = attrs.get("name", getattr(self.instance, "name", ""))
         raw_code = attrs.get("code")
@@ -23,17 +24,22 @@ class RoleSerializer(serializers.ModelSerializer):
             else slugify(name).replace("-", "_").upper()[:50]
         )
         if not generated_code:
-            raise serializers.ValidationError({"name": "Unable to generate a valid role code from name."})
+            raise serializers.ValidationError(
+                {"name": "Unable to generate a valid role code from name."}
+            )
 
         qs = Role.objects.filter(code=generated_code)
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():
-            raise serializers.ValidationError({"code": f"Role with code '{generated_code}' already exists."})
+            raise serializers.ValidationError(
+                {"code": f"Role with code '{generated_code}' already exists."}
+            )
 
         attrs["code"] = generated_code
         return attrs
-    
+
+
 class ModuleSerializer(serializers.ModelSerializer):
     class Meta:
         model = Module
@@ -45,7 +51,9 @@ class RoleModulePermissionSerializer(serializers.ModelSerializer):
     role_name = serializers.CharField(source="role.name", read_only=True)
     role_code = serializers.CharField(source="role.code", read_only=True)
     module_name = serializers.CharField(source="module.name", read_only=True)
-    navigate_route = serializers.CharField(source="module.navigate_route", read_only=True)
+    navigate_route = serializers.CharField(
+        source="module.navigate_route", read_only=True
+    )
 
     class Meta:
         model = RoleModulePermission
@@ -63,8 +71,15 @@ class RoleModulePermissionSerializer(serializers.ModelSerializer):
             "is_delete",
             "is_download",
         ]
-        read_only_fields = ["id", "role_name", "role_code", "module_name", "navigate_route"]
-        
+        read_only_fields = [
+            "id",
+            "role_name",
+            "role_code",
+            "module_name",
+            "navigate_route",
+        ]
+
+
 class StudentProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = StudentProfile
@@ -85,6 +100,7 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
 
 class FacultyProfileSerializer(serializers.ModelSerializer):
     class Meta:
@@ -107,7 +123,6 @@ class FacultyProfileSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
-
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -135,48 +150,84 @@ class UserSerializer(serializers.ModelSerializer):
             "student_profile",
             "faculty_profile",
         ]
-        read_only_fields = ["id", "date_joined", "is_email_verified", "is_phone_verified"]
-
+        read_only_fields = [
+            "id",
+            "date_joined",
+            "is_email_verified",
+            "is_phone_verified",
+        ]
 
 
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
-    role_code = serializers.CharField(write_only=True, required=False, default="CUSTOMER")
+    role_code = serializers.CharField(
+        write_only=True, required=False, default="CUSTOMER"
+    )
     username = serializers.CharField(required=False, allow_blank=True)
 
     # Address / Dealer fields
-    company_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    company_name = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
     gstin = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    address_line = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    address_line = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
     city = serializers.CharField(write_only=True, required=False, allow_blank=True)
     state = serializers.CharField(write_only=True, required=False, allow_blank=True)
     pincode = serializers.CharField(write_only=True, required=False, allow_blank=True)
 
     # Shared Academic & Personal fields (Used by both STUDENT and FACULTY)
-    college_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    university_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    date_of_birth = serializers.DateField(write_only=True, required=False, allow_null=True)
+    college_name = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
+    university_name = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
+    date_of_birth = serializers.DateField(
+        write_only=True, required=False, allow_null=True
+    )
     gender = serializers.ChoiceField(
-        choices=StudentProfile.Gender.choices, write_only=True, required=False, allow_blank=True
+        choices=StudentProfile.Gender.choices,
+        write_only=True,
+        required=False,
+        allow_blank=True,
     )
     resume = serializers.FileField(write_only=True, required=False, allow_null=True)
 
     # Student-only fields
     degree = serializers.CharField(write_only=True, required=False, allow_blank=True)
     course = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    year_of_completion = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    year_of_completion = serializers.IntegerField(
+        write_only=True, required=False, allow_null=True
+    )
     skills = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    domain_interest = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    domain_interest = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
 
     # Faculty-only fields
-    department = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    designation = serializers.ChoiceField(
-        choices=FacultyProfile.Designation.choices, write_only=True, required=False, allow_blank=True
+    department = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
     )
-    employee_id = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    highest_qualification = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    specialization = serializers.CharField(write_only=True, required=False, allow_blank=True)
-    years_of_experience = serializers.IntegerField(write_only=True, required=False, default=0)
+    designation = serializers.ChoiceField(
+        choices=FacultyProfile.Designation.choices,
+        write_only=True,
+        required=False,
+        allow_blank=True,
+    )
+    employee_id = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
+    highest_qualification = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
+    specialization = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
+    years_of_experience = serializers.IntegerField(
+        write_only=True, required=False, default=0
+    )
     id_proof = serializers.FileField(write_only=True, required=False, allow_null=True)
 
     class Meta:
@@ -223,16 +274,22 @@ class RegisterSerializer(serializers.ModelSerializer):
         if code == "ADMIN":
             raise serializers.ValidationError("Cannot self-register as ADMIN.")
         try:
-            return Role.objects.get(code=code, is_active=True, is_self_registerable=True)
+            return Role.objects.get(
+                code=code, is_active=True, is_self_registerable=True
+            )
         except Role.DoesNotExist:
-            raise serializers.ValidationError(f"Role '{code}' does not exist, is inactive, or cannot self-register.")
+            raise serializers.ValidationError(
+                f"Role '{code}' does not exist, is inactive, or cannot self-register."
+            )
 
     def validate_resume(self, file):
         if not file:
             return file
         allowed_extensions = [".pdf", ".doc", ".docx"]
         if not any(file.name.lower().endswith(ext) for ext in allowed_extensions):
-            raise serializers.ValidationError("Only PDF, DOC, and DOCX files are allowed.")
+            raise serializers.ValidationError(
+                "Only PDF, DOC, and DOCX files are allowed."
+            )
         if file.size > 5 * 1024 * 1024:
             raise serializers.ValidationError("Resume file size must be under 5MB.")
         return file
@@ -242,14 +299,18 @@ class RegisterSerializer(serializers.ModelSerializer):
             return file
         allowed_extensions = [".jpg", ".jpeg", ".png", ".webp"]
         if not any(file.name.lower().endswith(ext) for ext in allowed_extensions):
-            raise serializers.ValidationError("Only JPG, JPEG, PNG, and WEBP images are allowed.")
+            raise serializers.ValidationError(
+                "Only JPG, JPEG, PNG, and WEBP images are allowed."
+            )
         if file.size > 2 * 1024 * 1024:
             raise serializers.ValidationError("Photo size must be under 2MB.")
         return file
 
     def validate(self, attrs):
         role_val = attrs.get("role_code")
-        role_code = (role_val.code if hasattr(role_val, "code") else str(role_val)).upper()
+        role_code = (
+            role_val.code if hasattr(role_val, "code") else str(role_val)
+        ).upper()
 
         if role_code == "STUDENT":
             required_student_fields = [
@@ -297,8 +358,12 @@ class RegisterSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def create(self, validated_data):
         role_val = validated_data.pop("role_code", "CUSTOMER")
-        role = role_val if isinstance(role_val, Role) else Role.objects.get(
-            code=str(role_val).upper(), is_active=True, is_self_registerable=True
+        role = (
+            role_val
+            if isinstance(role_val, Role)
+            else Role.objects.get(
+                code=str(role_val).upper(), is_active=True, is_self_registerable=True
+            )
         )
         role_code = role.code
 
@@ -331,9 +396,12 @@ class RegisterSerializer(serializers.ModelSerializer):
         # 4. Extract Faculty-only fields
         faculty_only_data = {
             "department": validated_data.pop("department", "").strip(),
-            "designation": validated_data.pop("designation", None) or FacultyProfile.Designation.ASSISTANT_PROFESSOR,
+            "designation": validated_data.pop("designation", None)
+            or FacultyProfile.Designation.ASSISTANT_PROFESSOR,
             "employee_id": validated_data.pop("employee_id", "").strip(),
-            "highest_qualification": validated_data.pop("highest_qualification", "").strip(),
+            "highest_qualification": validated_data.pop(
+                "highest_qualification", ""
+            ).strip(),
             "specialization": validated_data.pop("specialization", "").strip(),
             "years_of_experience": validated_data.pop("years_of_experience", 0),
             "id_proof": validated_data.pop("id_proof", None),
@@ -376,7 +444,9 @@ class RegisterSerializer(serializers.ModelSerializer):
                 ),
                 full_name=user.full_name,
                 phone=user.phone,
-                company_name=company_name if role_code == "DEALER" else common_profile_data["college_name"],
+                company_name=company_name
+                if role_code == "DEALER"
+                else common_profile_data["college_name"],
                 gstin=gstin if role_code == "DEALER" else "",
                 address_line=address_line,
                 city=city,
@@ -386,7 +456,6 @@ class RegisterSerializer(serializers.ModelSerializer):
             )
 
         return user
-
 
 
 class LoginSerializer(serializers.Serializer):
@@ -401,9 +470,13 @@ class LoginSerializer(serializers.Serializer):
         if not user:
             raise serializers.ValidationError({"detail": "Invalid email or password."})
         if not user.is_active:
-            raise serializers.ValidationError({"detail": "This account has been deactivated."})
+            raise serializers.ValidationError(
+                {"detail": "This account has been deactivated."}
+            )
         if not user.is_approved:
-            raise serializers.ValidationError({"detail": "Account pending admin approval."})
+            raise serializers.ValidationError(
+                {"detail": "Account pending admin approval."}
+            )
 
         self.user = user
         return attrs
@@ -419,14 +492,24 @@ class LoginSerializer(serializers.Serializer):
 
 class SendOTPSerializer(serializers.Serializer):
     target = serializers.CharField(max_length=255)
-    channel = serializers.ChoiceField(choices=OTPVerification.Channel.choices, default="EMAIL")
-    purpose = serializers.ChoiceField(choices=OTPVerification.Purpose.choices, default="REGISTER")
+    channel = serializers.ChoiceField(
+        choices=OTPVerification.Channel.choices, default="EMAIL"
+    )
+    purpose = serializers.ChoiceField(
+        choices=OTPVerification.Purpose.choices, default="REGISTER"
+    )
 
 
 class VerifyOTPSerializer(serializers.Serializer):
-    target = models.CharField(max_length=255) if False else serializers.CharField(max_length=255)
+    target = (
+        models.CharField(max_length=255)
+        if False
+        else serializers.CharField(max_length=255)
+    )
     otp_code = serializers.CharField(max_length=6)
-    purpose = serializers.ChoiceField(choices=OTPVerification.Purpose.choices, default="REGISTER")
+    purpose = serializers.ChoiceField(
+        choices=OTPVerification.Purpose.choices, default="REGISTER"
+    )
 
 
 class UserAddressSerializer(serializers.ModelSerializer):
@@ -460,10 +543,11 @@ class UserAddressSerializer(serializers.ModelSerializer):
         if cleaned and len(cleaned) != 15:
             raise serializers.ValidationError("GSTIN must be exactly 15 characters.")
         return cleaned
-    
-    
+
+
 class ForgotPasswordSerializer(serializers.Serializer):
     email = serializers.EmailField()
+
 
 class ResetPasswordSerializer(serializers.Serializer):
     uid = serializers.CharField()
@@ -473,7 +557,8 @@ class ResetPasswordSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         if attrs["new_password"] != attrs["confirm_password"]:
-            raise serializers.ValidationError({"confirm_password": "Passwords do not match."})
+            raise serializers.ValidationError(
+                {"confirm_password": "Passwords do not match."}
+            )
         validate_password(attrs["new_password"])
         return attrs
-    

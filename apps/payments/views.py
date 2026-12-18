@@ -1,23 +1,23 @@
-from rest_framework import status
-from rest_framework.views import APIView
-from rest_framework.permissions import IsAuthenticated, AllowAny
-from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
-from rest_framework.exceptions import ValidationError
-
-from core.cache_constants import  CacheKeys, CacheTTL
+from core.cache_constants import CacheKeys, CacheTTL
 from core.cache_hooks import CacheHook
+from core.schema import auto_schema
 from django.http import HttpResponse
+from orders.models import Order
+from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.views import APIView
+
+from utils.filters import apply_search_and_filters
 from utils.pagination import StandardPagination
 from utils.permissions import HasModulePermission
-from utils.responses import success_response, error_response
-from core.schema import auto_schema
-from utils.filters import apply_search_and_filters
+from utils.responses import error_response, success_response
 
-from orders.models import Order
 from .models import *
 from .serializers import *
-from .services.payment_service import PaymentService
 from .services.invoice_service import InvoiceService
+from .services.payment_service import PaymentService
 
 
 class PaymentSettingView(APIView):
@@ -33,7 +33,10 @@ class PaymentSettingView(APIView):
         method_map = {
             "GET": [AllowAny()],
             # "POST": [IsAuthenticated(), HasModulePermission.for_module("Orders", "is_upload")],
-            "PUT": [IsAuthenticated(), HasModulePermission.for_module("Orders", "is_update")()],
+            "PUT": [
+                IsAuthenticated(),
+                HasModulePermission.for_module("Orders", "is_update")(),
+            ],
         }
         return method_map.get(self.request.method, [IsAuthenticated()])
 
@@ -53,7 +56,9 @@ class PaymentSettingView(APIView):
                 status_code=status.HTTP_404_NOT_FOUND,
             )
         return success_response(
-            data=PaymentSettingPublicSerializer(setting, context={"request": request}).data,
+            data=PaymentSettingPublicSerializer(
+                setting, context={"request": request}
+            ).data,
             message="Payment settings fetched successfully.",
             status_code=status.HTTP_200_OK,
         )
@@ -64,7 +69,9 @@ class PaymentSettingView(APIView):
         response=PaymentSettingAdminSerializer,
     )
     def post(self, request):
-        serializer = PaymentSettingAdminSerializer(data=request.data, context={"request": request})
+        serializer = PaymentSettingAdminSerializer(
+            data=request.data, context={"request": request}
+        )
         if not serializer.is_valid():
             return error_response(
                 message="Invalid payment setting data.",
@@ -75,7 +82,9 @@ class PaymentSettingView(APIView):
         setting = serializer.save(updated_by=request.user, is_active=True)
         CacheHook.bump_version(CacheKeys.PAYMENT_SETTINGS)
         return success_response(
-            data=PaymentSettingAdminSerializer(setting, context={"request": request}).data,
+            data=PaymentSettingAdminSerializer(
+                setting, context={"request": request}
+            ).data,
             message="Payment settings created successfully.",
             status_code=status.HTTP_201_CREATED,
         )
@@ -112,7 +121,9 @@ class PaymentSettingView(APIView):
         setting = serializer.save(updated_by=request.user)
         CacheHook.bump_version(CacheKeys.PAYMENT_SETTINGS)
         return success_response(
-            data=PaymentSettingAdminSerializer(setting, context={"request": request}).data,
+            data=PaymentSettingAdminSerializer(
+                setting, context={"request": request}
+            ).data,
             message="Payment settings updated successfully.",
             status_code=status.HTTP_200_OK,
         )
@@ -142,7 +153,9 @@ class InitiatePaymentView(APIView):
         order_number = serializer.validated_data["order_number"].strip()
         gateway = serializer.validated_data["gateway"]
 
-        order = Order.objects.filter(order_number=order_number, user=request.user).first()
+        order = Order.objects.filter(
+            order_number=order_number, user=request.user
+        ).first()
         if not order:
             return error_response(
                 message="Order not found.",
@@ -221,6 +234,8 @@ class SubmitPaymentProofView(APIView):
             message="Payment proof submitted successfully. Awaiting admin verification.",
             status_code=status.HTTP_200_OK,
         )
+
+
 class PaymentTransactionView(APIView):
     """
     GET /api/payments/transactions/
@@ -250,12 +265,14 @@ class PaymentTransactionView(APIView):
         # has_staff_access = HasModulePermission.for_module("Orders", "is_view").has_permission(
         #     request, self
         # )
-        base_qs = PaymentTransaction.objects.select_related("order", "user", "verified_by", "invoice")
+        base_qs = PaymentTransaction.objects.select_related(
+            "order", "user", "verified_by", "invoice"
+        )
         # if not has_staff_access:
         #     base_qs = base_qs.filter(user=request.user)
 
         txn_id = request.query_params.get("id")
-        
+
         if txn_id:
             txn = base_qs.filter(id=txn_id).first()
             if not txn:
@@ -264,7 +281,9 @@ class PaymentTransactionView(APIView):
                     status_code=status.HTTP_404_NOT_FOUND,
                 )
             return success_response(
-                data=PaymentTransactionSerializer(txn, context={"request": request}).data,
+                data=PaymentTransactionSerializer(
+                    txn, context={"request": request}
+                ).data,
                 message="Payment transaction fetched successfully.",
             )
 
@@ -289,7 +308,9 @@ class PaymentTransactionView(APIView):
 
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(queryset, request, view=self)
-        serializer = PaymentTransactionSerializer(page, many=True, context={"request": request})
+        serializer = PaymentTransactionSerializer(
+            page, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(serializer.data)
 
 
@@ -299,7 +320,10 @@ class AdminVerifyPaymentView(APIView):
     Body: {"approve": true, "admin_remarks": "Verified in ICICI bank statement"}
     """
 
-    permission_classes = [IsAuthenticated, HasModulePermission.for_module("Orders", "is_update")]
+    permission_classes = [
+        IsAuthenticated,
+        HasModulePermission.for_module("Orders", "is_update"),
+    ]
 
     @auto_schema(
         summary="Admin approve or reject a submitted manual UPI payment",
@@ -315,7 +339,9 @@ class AdminVerifyPaymentView(APIView):
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
 
-        txn = PaymentTransaction.objects.select_related("order").filter(id=txn_id).first()
+        txn = (
+            PaymentTransaction.objects.select_related("order").filter(id=txn_id).first()
+        )
         if not txn:
             return error_response(
                 message="Payment transaction not found.",
@@ -343,13 +369,15 @@ class AdminVerifyPaymentView(APIView):
 
         CacheHook.bump_version(CacheKeys.SALES_REPORTS)
 
-        action_label = "verified" if serializer.validated_data["approve"] else "rejected"
+        action_label = (
+            "verified" if serializer.validated_data["approve"] else "rejected"
+        )
         return success_response(
             data=PaymentTransactionSerializer(txn, context={"request": request}).data,
             message=f"Payment transaction {action_label} successfully.",
             status_code=status.HTTP_200_OK,
         )
-        
+
 
 class InvoiceConfigurationView(APIView):
     """
@@ -361,8 +389,14 @@ class InvoiceConfigurationView(APIView):
     def get_permissions(self):
         method_map = {
             "GET": [IsAuthenticated()],
-            "POST": [IsAuthenticated(), HasModulePermission.for_module("Orders", "is_upload")()],
-            "PUT": [IsAuthenticated(), HasModulePermission.for_module("Orders", "is_update")()],
+            "POST": [
+                IsAuthenticated(),
+                HasModulePermission.for_module("Orders", "is_upload")(),
+            ],
+            "PUT": [
+                IsAuthenticated(),
+                HasModulePermission.for_module("Orders", "is_update")(),
+            ],
         }
         return method_map.get(self.request.method, [IsAuthenticated()])
 
@@ -385,7 +419,9 @@ class InvoiceConfigurationView(APIView):
     )
     def post(self, request):
         config, _ = InvoiceConfiguration.objects.get_or_create(id=1)
-        serializer = InvoiceConfigurationSerializer(config, data=request.data, partial=True)
+        serializer = InvoiceConfigurationSerializer(
+            config, data=request.data, partial=True
+        )
         if not serializer.is_valid():
             return error_response(
                 message="Invalid invoice configuration data.",
@@ -407,7 +443,9 @@ class InvoiceConfigurationView(APIView):
     )
     def put(self, request):
         config, _ = InvoiceConfiguration.objects.get_or_create(id=1)
-        serializer = InvoiceConfigurationSerializer(config, data=request.data, partial=True)
+        serializer = InvoiceConfigurationSerializer(
+            config, data=request.data, partial=True
+        )
         if not serializer.is_valid():
             return error_response(
                 message="Invalid invoice configuration data.",
@@ -438,15 +476,23 @@ class PaymentInvoiceView(APIView):
             .first()
         )
         if not order:
-            return None, None, error_response(
-                message="Order not found.",
-                status_code=status.HTTP_404_NOT_FOUND,
+            return (
+                None,
+                None,
+                error_response(
+                    message="Order not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                ),
             )
 
         if not request.user.is_staff and order.user != request.user:
-            return None, None, error_response(
-                message="You do not have permission to access this invoice.",
-                status_code=status.HTTP_403_FORBIDDEN,
+            return (
+                None,
+                None,
+                error_response(
+                    message="You do not have permission to access this invoice.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                ),
             )
 
         verified_txn = (
@@ -459,9 +505,13 @@ class PaymentInvoiceView(APIView):
         )
 
         if not verified_txn and order.payment_status != Order.PaymentStatus.PAID:
-            return None, None, error_response(
-                message="Invoice can only be generated after payment is verified.",
-                status_code=status.HTTP_400_BAD_REQUEST,
+            return (
+                None,
+                None,
+                error_response(
+                    message="Invoice can only be generated after payment is verified.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
             )
 
         return order, verified_txn, None
@@ -478,7 +528,9 @@ class PaymentInvoiceView(APIView):
         request=InvoiceGenerateSerializer,
     )
     def post(self, request, order_number):
-        order, verified_txn, err = self._get_verified_order_and_txn(request, order_number)
+        order, verified_txn, err = self._get_verified_order_and_txn(
+            request, order_number
+        )
         if err:
             return err
 
@@ -502,7 +554,9 @@ class PaymentInvoiceView(APIView):
                 )
             except ValidationError as exc:
                 msg = exc.detail[0] if isinstance(exc.detail, list) else str(exc.detail)
-                return error_response(message=msg, status_code=status.HTTP_400_BAD_REQUEST)
+                return error_response(
+                    message=msg, status_code=status.HTTP_400_BAD_REQUEST
+                )
 
         return self._build_pdf_response(invoice)
 

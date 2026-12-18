@@ -1,7 +1,6 @@
 # utils/report_filters.py
 from datetime import datetime
 
-
 VALID_REPORT_PERIODS = {"monthly", "quarterly", "annual", "custom"}
 VALID_EXPORT_FORMATS = {"xlsx", "pdf", "csv"}
 
@@ -31,7 +30,10 @@ def validate_report_params(
         return None, f"Invalid period. Allowed values: {allowed_str}."
 
     if (start_date and not end_date) or (end_date and not start_date):
-        return None, "Both 'start_date' and 'end_date' (YYYY-MM-DD) are required for custom filtering."
+        return (
+            None,
+            "Both 'start_date' and 'end_date' (YYYY-MM-DD) are required for custom filtering.",
+        )
 
     if start_date and end_date:
         try:

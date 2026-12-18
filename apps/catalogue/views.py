@@ -1,31 +1,36 @@
-from django.db.models import Q,F
+from catalogue.services.excel_service import *
+from catalogue.services.inventory_service import adjust_product_stock
+from core.cache_constants import CacheKeys, CacheTTL
+from core.cache_hooks import CacheHook
+from core.schema import auto_schema
+from django.db.models import F, ProtectedError, Q
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import AllowAny, IsAuthenticated, IsAuthenticatedOrReadOnly
-from django.utils import timezone
-from django.shortcuts import get_object_or_404
+from rest_framework.permissions import (
+    AllowAny,
+    IsAuthenticated,
+    IsAuthenticatedOrReadOnly,
+)
 from rest_framework.views import APIView
-from utils.permissions import HasModulePermission
-from utils.responses import error_response, success_response
+
 from utils.filters import *
+from utils.pagination import StandardPagination
+from utils.responses import error_response, success_response
+
 from .models import *
 from .serializers import *
-from django.db.models import ProtectedError
-#
-from .utils.warrantyhelper import *
 from .utils.reviews import *
-from catalogue.services.excel_service import *
-from django.http import HttpResponse
-from utils.pagination import StandardPagination
-from core.cache_constants import CacheKeys, CacheTTL
-from core.cache_hooks import CacheHook
-from .models import *
-from catalogue.services.inventory_service import adjust_product_stock
-from core.schema import auto_schema 
+from .utils.warrantyhelper import *
+
 
 def is_admin_user(user) -> bool:
-    return bool(user and user.is_authenticated and (user.is_superuser or user.has_role("ADMIN")))
+    return bool(
+        user and user.is_authenticated and (user.is_superuser or user.has_role("ADMIN"))
+    )
 
 
 class CategoryView(APIView):
@@ -35,19 +40,24 @@ class CategoryView(APIView):
         if self.request.method == "GET":
             return [AllowAny()]
         return [IsAuthenticated()]
+
     @auto_schema(
         summary="Get categories or single category",
-        params={"id": int},  
+        params={"id": int},
         response=CategorySerializer,
         many=True,
     )
-    @CacheHook.cache_api_response(namespace=CacheKeys.CATEGORIES,timeout=CacheTTL.SHORT)
+    @CacheHook.cache_api_response(
+        namespace=CacheKeys.CATEGORIES, timeout=CacheTTL.SHORT
+    )
     def get(self, request):
         cat_id = request.query_params.get("id")
         if cat_id:
             category = Category.objects.filter(id=cat_id).first()
             if not category:
-                return error_response(message="Category not found.", status_code=status.HTTP_404_NOT_FOUND)
+                return error_response(
+                    message="Category not found.", status_code=status.HTTP_404_NOT_FOUND
+                )
             return success_response(data=CategorySerializer(category).data)
 
         queryset = Category.objects.all()
@@ -62,7 +72,10 @@ class CategoryView(APIView):
     )
     def post(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = CategorySerializer(data=request.data)
         try:
@@ -77,6 +90,7 @@ class CategoryView(APIView):
             message="Category created successfully.",
             status_code=status.HTTP_201_CREATED,
         )
+
     @auto_schema(
         summary="Update category",
         params={"id*": int},
@@ -85,12 +99,17 @@ class CategoryView(APIView):
     )
     def put(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         cat_id = request.query_params.get("id")
         category = Category.objects.filter(id=cat_id).first()
         if not category:
-            return error_response(message="Category not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Category not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
         serializer = CategorySerializer(category, data=request.data, partial=True)
         try:
@@ -100,33 +119,43 @@ class CategoryView(APIView):
 
         serializer.save()
         CacheHook.bump_version(CacheKeys.CATEGORIES)
-        CacheHook.bump_version(CacheKeys.PRODUCTS) 
-        return success_response(data=serializer.data, message="Category updated successfully.")
+        CacheHook.bump_version(CacheKeys.PRODUCTS)
+        return success_response(
+            data=serializer.data, message="Category updated successfully."
+        )
+
     @auto_schema(
         summary="Delete category",
         params={"id*": int},
     )
     def delete(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         cat_id = request.query_params.get("id")
         category = Category.objects.filter(id=cat_id).first()
         if not category:
-            return error_response(message="Category not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Category not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
         category.delete()
         CacheHook.bump_version(CacheKeys.CATEGORIES)
-        CacheHook.bump_version(CacheKeys.PRODUCTS) 
+        CacheHook.bump_version(CacheKeys.PRODUCTS)
         return success_response(message="Category deleted successfully.")
 
 
 class ProductView(APIView):
-    pagination_class=StandardPagination
+    pagination_class = StandardPagination
+
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
         return [IsAuthenticated()]
+
     @auto_schema(
         summary="Get products",
         params={
@@ -191,12 +220,16 @@ class ProductView(APIView):
 
         paginator = self.pagination_class()
         paginated_queryset = paginator.paginate_queryset(queryset, request, view=self)
-        serializer = ProductSerializer(paginated_queryset, many=True, context={"request": request})
+        serializer = ProductSerializer(
+            paginated_queryset, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(
             serializer.data, message="Products retrieved successfully."
         )
 
-    @auto_schema(summary="Create product", request=ProductSerializer, response=ProductSerializer)
+    @auto_schema(
+        summary="Create product", request=ProductSerializer, response=ProductSerializer
+    )
     def post(self, request):
         serializer = ProductSerializer(data=request.data, context={"request": request})
         try:
@@ -215,7 +248,7 @@ class ProductView(APIView):
                 notes="Initial stock on product creation",
                 performed_by=request.user,
             )
-        CacheHook.bump_version(CacheKeys.PRODUCTS) #invalidate and update cache
+        CacheHook.bump_version(CacheKeys.PRODUCTS)  # invalidate and update cache
         return success_response(
             data=ProductSerializer(product, context={"request": request}).data,
             message="Product onboarded successfully.",
@@ -230,22 +263,31 @@ class ProductView(APIView):
     )
     def put(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         product_id = request.query_params.get("id")
         product = Product.objects.filter(id=product_id).first()
         if not product:
-            return error_response(message="Product not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Product not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
-        serializer = ProductSerializer(product, data=request.data, partial=True, context={"request": request})
+        serializer = ProductSerializer(
+            product, data=request.data, partial=True, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
             return error_response(errors=e.detail, message="Product update failed.")
 
         serializer.save()
-        CacheHook.bump_version(CacheKeys.PRODUCTS)#invalidate and update cache
-        return success_response(data=serializer.data, message="Product updated successfully.")
+        CacheHook.bump_version(CacheKeys.PRODUCTS)  # invalidate and update cache
+        return success_response(
+            data=serializer.data, message="Product updated successfully."
+        )
 
     @auto_schema(
         summary="Delete product",
@@ -253,16 +295,22 @@ class ProductView(APIView):
     )
     def delete(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         product_id = request.query_params.get("id")
         product = Product.objects.filter(id=product_id).first()
         if not product:
-            return error_response(message="Product not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Product not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
         product.delete()
-        CacheHook.bump_version(CacheKeys.PRODUCTS) #invalidate and update cache
+        CacheHook.bump_version(CacheKeys.PRODUCTS)  # invalidate and update cache
         return success_response(message="Product deleted successfully.")
+
 
 class ProductTypeView(APIView):
     def get_permissions(self):
@@ -276,7 +324,9 @@ class ProductTypeView(APIView):
         response=ProductTypeSerializer,
         many=True,
     )
-    @CacheHook.cache_api_response(namespace=CacheKeys.PRODUCT_TYPES, timeout=CacheTTL.SHORT)
+    @CacheHook.cache_api_response(
+        namespace=CacheKeys.PRODUCT_TYPES, timeout=CacheTTL.SHORT
+    )
     def get(self, request):
         type_id = request.query_params.get("id")
         if type_id:
@@ -396,16 +446,22 @@ class ProductTypeView(APIView):
         CacheHook.bump_version(CacheKeys.PRODUCT_TYPES)
         CacheHook.bump_version(CacheKeys.PRODUCTS)
         return success_response(message="Product type deleted successfully.")
-    
+
+
 class ProductImageView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
-        serializer = ProductImageSerializer(data=request.data,context={"request":request})
+        serializer = ProductImageSerializer(
+            data=request.data, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
@@ -420,12 +476,17 @@ class ProductImageView(APIView):
 
     def delete(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         img_id = request.query_params.get("id")
         img = ProductImage.objects.filter(id=img_id).first()
         if not img:
-            return error_response(message="Image not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Image not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
         img.delete()
         return success_response(message="Product image deleted successfully.")
@@ -437,7 +498,10 @@ class ProductVideoView(APIView):
 
     def post(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = ProductVideoSerializer(data=request.data)
         try:
@@ -454,42 +518,59 @@ class ProductVideoView(APIView):
 
     def delete(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         video_id = request.query_params.get("id")
         video = ProductVideo.objects.filter(id=video_id).first()
         if not video:
-            return error_response(message="Video not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Video not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
         video.delete()
         return success_response(message="Product video deleted successfully.")
 
+
 class ProductExcelImportView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
+
     @auto_schema(summary="Download sample product import Excel template (.xlsx)")
     def get(self, request):
         """Download sample Excel template + guidance tab before uploading."""
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         excel_stream = generate_product_import_template()
         response = HttpResponse(
             excel_stream.getvalue(),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-        response["Content-Disposition"] = 'attachment; filename="skm_product_import_template.xlsx"'
+        response["Content-Disposition"] = (
+            'attachment; filename="skm_product_import_template.xlsx"'
+        )
         return response
 
     def post(self, request):
         """Bulk import/update products from uploaded .xlsx file."""
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         excel_file = request.FILES.get("file")
         if not excel_file:
             return error_response(
-                errors={"file": "Please upload an .xlsx Excel file under the 'file' key."},
+                errors={
+                    "file": "Please upload an .xlsx Excel file under the 'file' key."
+                },
                 message="No file uploaded.",
             )
 
@@ -500,7 +581,7 @@ class ProductExcelImportView(APIView):
             )
 
         try:
-            summary = import_products_from_excel(excel_file,performed_by=request.user)
+            summary = import_products_from_excel(excel_file, performed_by=request.user)
         except Exception as exc:
             return error_response(
                 errors={"file": str(exc)},
@@ -516,14 +597,16 @@ class ProductExcelImportView(APIView):
 
 
 class ProductExcelExportView(APIView):
-
-    
     permission_classes = [IsAuthenticated]
+
     @auto_schema(summary="Bulk import products from Excel (.xlsx)", files=["file*"])
     def get(self, request):
         """Export live products from the database into an .xlsx file."""
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         queryset = Product.objects.select_related("category").all()
 
@@ -540,8 +623,11 @@ class ProductExcelExportView(APIView):
             excel_stream.getvalue(),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-        response["Content-Disposition"] = 'attachment; filename="skm_products_export.xlsx"'
+        response["Content-Disposition"] = (
+            'attachment; filename="skm_products_export.xlsx"'
+        )
         return response
+
 
 class WarrantyView(APIView):
     permission_classes = [IsAuthenticated]
@@ -551,16 +637,24 @@ class WarrantyView(APIView):
         warranty_id = request.query_params.get("id")
         if warranty_id:
             warranty = (
-                Warranty.objects.select_related("product", "order_item", "order_item__order")
+                Warranty.objects.select_related(
+                    "product", "order_item", "order_item__order"
+                )
                 .filter(id=warranty_id)
                 .first()
             )
             if not warranty:
-                return error_response(message="Warranty not found.", status_code=status.HTTP_404_NOT_FOUND)
+                return error_response(
+                    message="Warranty not found.", status_code=status.HTTP_404_NOT_FOUND
+                )
             sync_warranty_expiry(warranty)
-            return success_response(data=WarrantySerializer(warranty, context={"request": request}).data)
+            return success_response(
+                data=WarrantySerializer(warranty, context={"request": request}).data
+            )
 
-        queryset = Warranty.objects.select_related("product", "order_item", "order_item__order").all()
+        queryset = Warranty.objects.select_related(
+            "product", "order_item", "order_item__order"
+        ).all()
         if not is_admin_user(request.user):
             queryset = queryset.filter(order_item__order__user=request.user)
 
@@ -583,14 +677,19 @@ class WarrantyView(APIView):
 
         paginator = self.pagination_class()
         paginated_queryset = paginator.paginate_queryset(queryset, request, view=self)
-        serializer = WarrantySerializer(paginated_queryset, many=True, context={"request": request})
+        serializer = WarrantySerializer(
+            paginated_queryset, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(
             serializer.data, message="Warranties retrieved successfully."
         )
 
     def post(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = WarrantySerializer(data=request.data, context={"request": request})
         try:
@@ -627,14 +726,21 @@ class WarrantyView(APIView):
 
     def put(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         warranty_id = request.query_params.get("id")
         warranty = Warranty.objects.filter(id=warranty_id).first()
         if not warranty:
-            return error_response(message="Warranty not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Warranty not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
-        serializer = WarrantySerializer(warranty, data=request.data, partial=True, context={"request": request})
+        serializer = WarrantySerializer(
+            warranty, data=request.data, partial=True, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
@@ -643,8 +749,12 @@ class WarrantyView(APIView):
         data = serializer.validated_data
         start_date = data.get("start_date", warranty.start_date)
         months = data.get("warranty_months", warranty.warranty_months)
-        if ("start_date" in data or "warranty_months" in data) and "end_date" not in data:
-            serializer.validated_data["end_date"] = calculate_warranty_end_date(start_date, months)
+        if (
+            "start_date" in data or "warranty_months" in data
+        ) and "end_date" not in data:
+            serializer.validated_data["end_date"] = calculate_warranty_end_date(
+                start_date, months
+            )
 
         updated = serializer.save()
         sync_warranty_expiry(updated)
@@ -655,12 +765,17 @@ class WarrantyView(APIView):
 
     def delete(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         warranty_id = request.query_params.get("id")
         warranty = Warranty.objects.filter(id=warranty_id).first()
         if not warranty:
-            return error_response(message="Warranty not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Warranty not found.", status_code=status.HTTP_404_NOT_FOUND
+            )
 
         warranty.delete()
         return success_response(message="Warranty deleted successfully.")
@@ -679,10 +794,17 @@ class WarrantyClaimView(APIView):
                 .first()
             )
             if not claim:
-                return error_response(message="Warranty claim not found.", status_code=status.HTTP_404_NOT_FOUND)
-            return success_response(data=WarrantyClaimSerializer(claim, context={"request": request}).data)
+                return error_response(
+                    message="Warranty claim not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=WarrantyClaimSerializer(claim, context={"request": request}).data
+            )
 
-        queryset = WarrantyClaim.objects.select_related("warranty", "warranty__product").all()
+        queryset = WarrantyClaim.objects.select_related(
+            "warranty", "warranty__product"
+        ).all()
         if not is_admin_user(request.user):
             queryset = queryset.filter(warranty__order_item__order__user=request.user)
 
@@ -719,17 +841,23 @@ class WarrantyClaimView(APIView):
 
         paginator = self.pagination_class()
         paginated_queryset = paginator.paginate_queryset(queryset, request, view=self)
-        serializer = WarrantyClaimSerializer(paginated_queryset, many=True, context={"request": request})
+        serializer = WarrantyClaimSerializer(
+            paginated_queryset, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(
             serializer.data, message="Warranty claims retrieved successfully."
         )
 
     def post(self, request):
-        serializer = WarrantyClaimSerializer(data=request.data, context={"request": request})
+        serializer = WarrantyClaimSerializer(
+            data=request.data, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
-            return error_response(errors=e.detail, message="Warranty claim creation failed.")
+            return error_response(
+                errors=e.detail, message="Warranty claim creation failed."
+            )
 
         claim = serializer.save()
         return success_response(
@@ -740,18 +868,28 @@ class WarrantyClaimView(APIView):
 
     def put(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         claim_id = request.query_params.get("id")
         claim = WarrantyClaim.objects.filter(id=claim_id).first()
         if not claim:
-            return error_response(message="Warranty claim not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Warranty claim not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
 
-        serializer = WarrantyClaimSerializer(claim, data=request.data, partial=True, context={"request": request})
+        serializer = WarrantyClaimSerializer(
+            claim, data=request.data, partial=True, context={"request": request}
+        )
         try:
             serializer.is_valid(raise_exception=True)
         except ValidationError as e:
-            return error_response(errors=e.detail, message="Warranty claim update failed.")
+            return error_response(
+                errors=e.detail, message="Warranty claim update failed."
+            )
 
         data = serializer.validated_data
         resolution = data.get("resolution")
@@ -763,7 +901,9 @@ class WarrantyClaimView(APIView):
             claim = resolve_warranty_claim(
                 claim=claim,
                 resolution=resolution,
-                replacement_serial=data.get("replacement_serial", claim.replacement_serial),
+                replacement_serial=data.get(
+                    "replacement_serial", claim.replacement_serial
+                ),
                 mark_warranty_claimed=mark_claimed,
             )
             if "status" in data and claim.status != data["status"]:
@@ -785,16 +925,23 @@ class WarrantyClaimView(APIView):
 
     def delete(self, request):
         if not is_admin_user(request.user):
-            return error_response(message="Admin privileges required.", status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         claim_id = request.query_params.get("id")
         claim = WarrantyClaim.objects.filter(id=claim_id).first()
         if not claim:
-            return error_response(message="Warranty claim not found.", status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                message="Warranty claim not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
 
         claim.delete()
         return success_response(message="Warranty claim deleted successfully.")
-    
+
+
 class InventoryView(APIView):
     """
     GET  /api/catalogue/inventory/ -> Paginated stock audit ledger
@@ -805,6 +952,7 @@ class InventoryView(APIView):
         if self.request.method == "GET":
             return [IsAuthenticated()]
         return [IsAuthenticated()]
+
     @auto_schema(
         summary="Get inventory logs",
         params={
@@ -830,7 +978,9 @@ class InventoryView(APIView):
         if sku:
             queryset = queryset.filter(product__sku__iexact=sku.strip())
         if transaction_type:
-            queryset = queryset.filter(transaction_type=transaction_type.upper().strip())
+            queryset = queryset.filter(
+                transaction_type=transaction_type.upper().strip()
+            )
         if reference_id:
             queryset = queryset.filter(reference_id__icontains=reference_id.strip())
 
@@ -840,6 +990,7 @@ class InventoryView(APIView):
         return paginator.get_paginated_response(
             serializer.data, message="Inventory logs retrieved successfully."
         )
+
     @auto_schema(
         summary="Adjust product stock",
         request=StockAdjustmentInputSerializer,
@@ -876,6 +1027,7 @@ class LowStockAlertView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
+
     @auto_schema(
         summary="Get low stock and out-of-stock product alerts",
         params={
@@ -905,6 +1057,7 @@ class LowStockAlertView(APIView):
             serializer.data, message="Low stock alerts retrieved successfully."
         )
 
+
 class ProductReviewView(APIView):
     """
     Collection (/api/reviews/):
@@ -916,6 +1069,7 @@ class ProductReviewView(APIView):
       PATCH  (owner or admin/staff)
       DELETE (owner or admin/staff)
     """
+
     permission_classes = [IsAuthenticatedOrReadOnly]
 
     def _is_staff_or_admin(self, user) -> bool:
@@ -932,7 +1086,9 @@ class ProductReviewView(APIView):
 
     def _get_review(self, pk) -> ProductReview:
         return get_object_or_404(
-            ProductReview.objects.select_related("product", "user", "order_item").prefetch_related("images"),
+            ProductReview.objects.select_related(
+                "product", "user", "order_item"
+            ).prefetch_related("images"),
             pk=pk,
         )
 
@@ -940,12 +1096,13 @@ class ProductReviewView(APIView):
         if pk is not None:
             review = self._get_review(pk)
             serializer = ProductReviewSerializer(review, context={"request": request})
-            return success_response(data=serializer.data, message="Review retrieved successfully")
+            return success_response(
+                data=serializer.data, message="Review retrieved successfully"
+            )
 
-        queryset = (
-            ProductReview.objects.select_related("product", "user", "order_item")
-            .prefetch_related("images")
-        )
+        queryset = ProductReview.objects.select_related(
+            "product", "user", "order_item"
+        ).prefetch_related("images")
         is_staff = self._is_staff_or_admin(request.user)
 
         if not is_staff:
@@ -955,7 +1112,7 @@ class ProductReviewView(APIView):
             "product": "product_id",
             "rating": "rating",
             "verified": "is_verified_purchase",
-            "id":"id",
+            "id": "id",
         }
         if is_staff:
             filter_fields["status"] = "status"
@@ -969,7 +1126,9 @@ class ProductReviewView(APIView):
 
         paginator = StandardPagination()
         page = paginator.paginate_queryset(queryset, request)
-        serializer = ProductReviewSerializer(page, many=True, context={"request": request})
+        serializer = ProductReviewSerializer(
+            page, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(
             serializer.data,
             message="Reviews retrieved successfully",
@@ -982,7 +1141,9 @@ class ProductReviewView(APIView):
                 status_code=status.HTTP_401_UNAUTHORIZED,
             )
 
-        serializer = ProductReviewSerializer(data=request.data, context={"request": request})
+        serializer = ProductReviewSerializer(
+            data=request.data, context={"request": request}
+        )
         if not serializer.is_valid():
             return error_response(
                 errors=serializer.errors,
@@ -992,7 +1153,9 @@ class ProductReviewView(APIView):
 
         product = serializer.validated_data["product"]
         order_item = serializer.validated_data.get("order_item")
-        is_verified, matched_item = get_verified_purchase(request.user, product, order_item)
+        is_verified, matched_item = get_verified_purchase(
+            request.user, product, order_item
+        )
 
         review = serializer.save(
             is_verified_purchase=is_verified,
@@ -1002,7 +1165,9 @@ class ProductReviewView(APIView):
         if review.status == ProductReview.Status.APPROVED:
             recalculate_product_rating(review.product_id)
 
-        output_serializer = ProductReviewSerializer(review, context={"request": request})
+        output_serializer = ProductReviewSerializer(
+            review, context={"request": request}
+        )
         return success_response(
             data=output_serializer.data,
             message="Review submitted successfully",
@@ -1010,7 +1175,9 @@ class ProductReviewView(APIView):
         )
 
     def patch(self, request, pk=None):
-        review_id = pk or request.query_params.get("id") or request.query_params.get("pk")
+        review_id = (
+            pk or request.query_params.get("id") or request.query_params.get("pk")
+        )
         if not review_id:
             return error_response(
                 message="Review ID is required",
@@ -1035,7 +1202,7 @@ class ProductReviewView(APIView):
         if not is_staff:
             data.pop("status", None)
             data.pop("admin_reply", None)
-        elif "admin_reply" in data and data["admin_reply"]:
+        elif data.get("admin_reply"):
             review.replied_at = timezone.now()
 
         serializer = ProductReviewSerializer(
@@ -1052,7 +1219,9 @@ class ProductReviewView(APIView):
             )
 
         target_product = serializer.validated_data.get("product", review.product)
-        target_order_item = serializer.validated_data.get("order_item", review.order_item)
+        target_order_item = serializer.validated_data.get(
+            "order_item", review.order_item
+        )
         is_verified, matched_item = get_verified_purchase(
             review.user, target_product, target_order_item
         )
@@ -1064,11 +1233,17 @@ class ProductReviewView(APIView):
         updated_review = serializer.save(**extra_kwargs)
         recalculate_product_rating(updated_review.product_id)
 
-        output_serializer = ProductReviewSerializer(updated_review, context={"request": request})
-        return success_response(data=output_serializer.data, message="Review updated successfully")
+        output_serializer = ProductReviewSerializer(
+            updated_review, context={"request": request}
+        )
+        return success_response(
+            data=output_serializer.data, message="Review updated successfully"
+        )
 
     def delete(self, request, pk=None):
-        review_id = pk or request.query_params.get("id") or request.query_params.get("pk")
+        review_id = (
+            pk or request.query_params.get("id") or request.query_params.get("pk")
+        )
         if not review_id:
             return error_response(
                 message="Review ID is required",
@@ -1091,10 +1266,13 @@ class ProductReviewView(APIView):
         review.delete()
         recalculate_product_rating(product_id)
         return success_response(message="Review deleted successfully")
+
+
 class MyReviewsView(APIView):
     """
     GET /api/reviews/my/?product=1&rating=5&search=...
     """
+
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -1118,12 +1296,10 @@ class MyReviewsView(APIView):
 
         paginator = StandardPagination()
         page = paginator.paginate_queryset(queryset, request)
-        serializer = ProductReviewSerializer(page, many=True, context={"request": request})
+        serializer = ProductReviewSerializer(
+            page, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(
             serializer.data,
             message="Your reviews retrieved successfully",
         )
-        
-        
-        
-        

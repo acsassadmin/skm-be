@@ -1,5 +1,5 @@
 import datetime
-import uuid
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -100,7 +100,11 @@ class CollegeMoU(models.Model):
 
     def clean(self):
         if self.valid_from and self.valid_until and self.valid_until < self.valid_from:
-            raise ValidationError({"valid_until": "Valid until date cannot be earlier than valid from date."})
+            raise ValidationError(
+                {
+                    "valid_until": "Valid until date cannot be earlier than valid from date."
+                }
+            )
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -120,7 +124,10 @@ class CollegeMoU(models.Model):
 
     def __str__(self):
         return f"{self.mou_number} ({self.college.name})"
-#FDP and guest lecture models
+
+
+# FDP and guest lecture models
+
 
 class AcademicEvent(models.Model):
     class EventType(models.TextChoices):
@@ -206,22 +213,36 @@ class AcademicEvent(models.Model):
         ordering = ["-start_datetime", "-created_at"]
 
     def clean(self):
-        if self.start_datetime and self.end_datetime and self.end_datetime < self.start_datetime:
-            raise ValidationError({"end_datetime": "End date/time cannot be earlier than start date/time."})
+        if (
+            self.start_datetime
+            and self.end_datetime
+            and self.end_datetime < self.start_datetime
+        ):
+            raise ValidationError(
+                {
+                    "end_datetime": "End date/time cannot be earlier than start date/time."
+                }
+            )
         if (
             self.registration_deadline
             and self.start_datetime
             and self.registration_deadline > self.start_datetime
         ):
             raise ValidationError(
-                {"registration_deadline": "Registration deadline cannot be after the event start time."}
+                {
+                    "registration_deadline": "Registration deadline cannot be after the event start time."
+                }
             )
 
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
         if not self.event_code:
-            year = (self.start_datetime.year if self.start_datetime else datetime.date.today().year)
+            year = (
+                self.start_datetime.year
+                if self.start_datetime
+                else datetime.date.today().year
+            )
             self.event_code = f"EVT-{year}-{self.pk:04d}"
             super().save(update_fields=["event_code"])
 
@@ -378,8 +399,9 @@ class CampusEventRequest(models.Model):
 
     def __str__(self):
         return f"{self.request_code} - {self.college_name} ({self.proposed_topic})"
-    
-#government traininig programme information
+
+
+# government traininig programme information
 class GovtTrainingProgramme(models.Model):
     class SchemeCategory(models.TextChoices):
         NAAN_MUDHALVAN = "NAAN_MUDHALVAN", "Naan Mudhalvan (Tamil Nadu)"
@@ -447,7 +469,9 @@ class GovtTrainingProgramme(models.Model):
         help_text="e.g. 6 Weeks / 120 Hours",
     )
     is_free_of_cost = models.BooleanField(default=True)
-    fee_details = models.CharField(max_length=150, blank=True, default="Free (Govt Sponsored)")
+    fee_details = models.CharField(
+        max_length=150, blank=True, default="Free (Govt Sponsored)"
+    )
 
     application_deadline = models.DateField(null=True, blank=True, db_index=True)
     start_date = models.DateField(null=True, blank=True)
@@ -489,7 +513,9 @@ class GovtTrainingProgramme(models.Model):
 
     def clean(self):
         if self.start_date and self.end_date and self.end_date < self.start_date:
-            raise ValidationError({"end_date": "End date cannot be earlier than start date."})
+            raise ValidationError(
+                {"end_date": "End date cannot be earlier than start date."}
+            )
 
     def save(self, *args, **kwargs):
         self.full_clean()

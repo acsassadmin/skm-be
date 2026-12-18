@@ -1,39 +1,43 @@
+from academics.models import *
+from accounts.services.otp_service import send_otp_notification
+from accounts.services.student_excel_service import *
 from core.cache_constants import *
 from core.cache_hooks import *
 from core.schema import auto_schema
-from rest_framework.views import APIView
-from rest_framework.permissions import AllowAny,IsAuthenticated
-from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
-from rest_framework.exceptions import ValidationError
-from rest_framework import status
 from django.contrib.auth.tokens import default_token_generator
 from django.db.models import ProtectedError
+from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
-from utils.responses import *
-from utils.pagination import *
-from utils.filters import *
-from academics.models import *
-from .models import *
-from .serializers import *
-from accounts.services.otp_service import send_otp_notification
-from utils.otp import generate_otp_code, get_otp_expiry
-from utils.responses import success_response,error_response
+from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.views import APIView
+
 from utils.email_service import (
     send_account_activation_email,
     send_account_approval_email,
-    send_password_reset_email
+    send_password_reset_email,
 )
-
-from django.http import HttpResponse
-from accounts.services.student_excel_service import *
+from utils.filters import *
+from utils.otp import generate_otp_code, get_otp_expiry
+from utils.pagination import *
 from utils.permissions import *
+from utils.responses import *
+from utils.responses import error_response, success_response
+
+from .models import *
+from .serializers import *
+
+
 class SendOTPView(APIView):
-    
     permission_classes = [AllowAny]
-    
-    @auto_schema(summary="Send OTP",request=SendOTPSerializer,response=SendOTPSerializer)
+
+    @auto_schema(
+        summary="Send OTP", request=SendOTPSerializer, response=SendOTPSerializer
+    )
     def post(self, request):
         serializer = SendOTPSerializer(data=request.data)
         try:
@@ -67,10 +71,11 @@ class SendOTPView(APIView):
 
 
 class VerifyOTPView(APIView):
-    
     permission_classes = [AllowAny]
-    
-    @auto_schema(summary="verify OTP",request=VerifyOTPSerializer,response=VerifyOTPSerializer)
+
+    @auto_schema(
+        summary="verify OTP", request=VerifyOTPSerializer, response=VerifyOTPSerializer
+    )
     def post(self, request):
         serializer = VerifyOTPSerializer(data=request.data)
         try:
@@ -101,7 +106,10 @@ class VerifyOTPView(APIView):
         # Delete the verified OTP immediately so the table stays clean
         OTPVerification.objects.filter(target=target, purpose=purpose).delete()
 
-        user = User.objects.filter(email=target).first() or User.objects.filter(phone=target).first()
+        user = (
+            User.objects.filter(email=target).first()
+            or User.objects.filter(phone=target).first()
+        )
         if user:
             if channel == "EMAIL":
                 user.is_email_verified = True
@@ -120,14 +128,18 @@ class VerifyOTPView(APIView):
                     message="OTP verified successfully.",
                     status_code=status.HTTP_200_OK,
                 )
-        return success_response(message="OTP verified successfully.", status_code=status.HTTP_200_OK)
+        return success_response(
+            message="OTP verified successfully.", status_code=status.HTTP_200_OK
+        )
+
 
 class RegisterView(APIView):
-    
     permission_classes = [AllowAny]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
-    
-    @auto_schema(summary="Register User",request=RegisterSerializer,response=RegisterSerializer)
+
+    @auto_schema(
+        summary="Register User", request=RegisterSerializer, response=RegisterSerializer
+    )
     def post(self, request):
         serializer = RegisterSerializer(data=request.data)
         try:
@@ -148,10 +160,11 @@ class RegisterView(APIView):
 
 
 class LoginView(APIView):
-    
     permission_classes = [AllowAny]
-    
-    @auto_schema(summary="Login User",request=LoginSerializer,response=LoginSerializer)
+
+    @auto_schema(
+        summary="Login User", request=LoginSerializer, response=LoginSerializer
+    )
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
         try:
@@ -172,7 +185,6 @@ class LoginView(APIView):
 
 
 class ProfileView(APIView):
-    
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -185,7 +197,6 @@ class ProfileView(APIView):
 
 
 class RoleView(APIView):
-    
     permission_classes = [IsAuthenticated]
 
     @auto_schema(
@@ -313,7 +324,9 @@ class RoleView(APIView):
             )
         except ProtectedError:
             return error_response(
-                errors={"detail": "Cannot delete role because it is assigned to active users."},
+                errors={
+                    "detail": "Cannot delete role because it is assigned to active users."
+                },
                 message="Role is currently in use.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
@@ -324,13 +337,14 @@ class UserPermissionsAPIView(APIView):
     GET /api/auth/permissions/
     Returns the logged-in user's allowed screens (modules) and CRUD/download flags.
     """
+
     permission_classes = [IsAuthenticated]
-    
+
     @auto_schema(summary="Get logged-in user's module permissions")
     @CacheHook.cache_api_response(
         namespace=CacheKeys.PERMISSIONS,
         timeout=CacheTTL.MEDIUM,
-        vary_on_user=True,  
+        vary_on_user=True,
     )
     def get(self, request):
         user = request.user
@@ -396,8 +410,8 @@ class UserPermissionsAPIView(APIView):
             data={"roles": role_codes, "modules": visible_modules},
             message="Permissions fetched successfully.",
         )
-        
-        
+
+
 class ModuleAPIView(APIView):
     """
     GET    /api/auth/modules/         -> List all active modules
@@ -406,6 +420,7 @@ class ModuleAPIView(APIView):
     PUT    /api/auth/modules/?id=1    -> Update module
     DELETE /api/auth/modules/?id=1    -> Delete module
     """
+
     permission_classes = [IsAuthenticated]
 
     @auto_schema(
@@ -414,7 +429,9 @@ class ModuleAPIView(APIView):
         response=ModuleSerializer,
         many=True,
     )
-    @CacheHook.cache_api_response(namespace=CacheKeys.PERMISSIONS, timeout=CacheTTL.LONG)
+    @CacheHook.cache_api_response(
+        namespace=CacheKeys.PERMISSIONS, timeout=CacheTTL.LONG
+    )
     def get(self, request):
         mod_id = request.query_params.get("id")
         if mod_id:
@@ -422,7 +439,9 @@ class ModuleAPIView(APIView):
                 obj = Module.objects.get(id=mod_id)
                 return success_response(data=ModuleSerializer(obj).data)
             except Module.DoesNotExist:
-                return error_response(errors={"detail": "Module not found."}, status_code=404)
+                return error_response(
+                    errors={"detail": "Module not found."}, status_code=404
+                )
 
         qs = Module.objects.all().order_by("id")
         return success_response(data=ModuleSerializer(qs, many=True).data)
@@ -455,16 +474,22 @@ class ModuleAPIView(APIView):
     def put(self, request):
         mod_id = request.query_params.get("id")
         if not mod_id:
-            return error_response(errors={"detail": "Query parameter ?id= is required."})
+            return error_response(
+                errors={"detail": "Query parameter ?id= is required."}
+            )
         try:
             obj = Module.objects.get(id=mod_id)
             serializer = ModuleSerializer(obj, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
             CacheHook.bump_version(CacheKeys.PERMISSIONS)
-            return success_response(data=serializer.data, message="Module updated successfully.")
+            return success_response(
+                data=serializer.data, message="Module updated successfully."
+            )
         except Module.DoesNotExist:
-            return error_response(errors={"detail": "Module not found."}, status_code=404)
+            return error_response(
+                errors={"detail": "Module not found."}, status_code=404
+            )
         except ValidationError as e:
             return error_response(errors=e.detail, message="Validation failed.")
 
@@ -475,14 +500,18 @@ class ModuleAPIView(APIView):
     def delete(self, request):
         mod_id = request.query_params.get("id")
         if not mod_id:
-            return error_response(errors={"detail": "Query parameter ?id= is required."})
+            return error_response(
+                errors={"detail": "Query parameter ?id= is required."}
+            )
         deleted, _ = Module.objects.filter(id=mod_id).delete()
         CacheHook.bump_version(CacheKeys.PERMISSIONS)
         if not deleted:
-            return error_response(errors={"detail": "Module not found."}, status_code=404)
+            return error_response(
+                errors={"detail": "Module not found."}, status_code=404
+            )
         return success_response(message="Module deleted successfully.")
-    
-    
+
+
 class RoleModulePermissionAPIView(APIView):
     """
     Admin API to manage Role -> Module permissions.
@@ -492,32 +521,41 @@ class RoleModulePermissionAPIView(APIView):
     PUT    /api/auth/role-permissions/?id=1      -> Update flags
     DELETE /api/auth/role-permissions/?id=1      -> Delete mapping
     """
-    permission_classes = [IsAuthenticated]  # Restrict to ADMIN via HasModulePermission below
-    
+
+    permission_classes = [
+        IsAuthenticated
+    ]  # Restrict to ADMIN via HasModulePermission below
+
     @auto_schema(
         summary="Get role-module permissions (all, by role_id, or single by id)",
         params={"id": int, "role_id": int},
         response=RoleModulePermissionSerializer,
         many=True,
     )
-    @CacheHook.cache_api_response(namespace=CacheKeys.PERMISSIONS, timeout=CacheTTL.LONG)
+    @CacheHook.cache_api_response(
+        namespace=CacheKeys.PERMISSIONS, timeout=CacheTTL.LONG
+    )
     def get(self, request):
         perm_id = request.query_params.get("id")
         role_id = request.query_params.get("role_id")
 
         if perm_id:
             try:
-                obj = RoleModulePermission.objects.select_related("role", "module").get(id=perm_id)
+                obj = RoleModulePermission.objects.select_related("role", "module").get(
+                    id=perm_id
+                )
                 return success_response(data=RoleModulePermissionSerializer(obj).data)
             except RoleModulePermission.DoesNotExist:
-                return error_response(errors={"detail": "Permission record not found."}, status_code=404)
+                return error_response(
+                    errors={"detail": "Permission record not found."}, status_code=404
+                )
 
         qs = RoleModulePermission.objects.select_related("role", "module").all()
         if role_id:
             qs = qs.filter(role_id=role_id)
 
         return success_response(data=RoleModulePermissionSerializer(qs, many=True).data)
-    
+
     @auto_schema(
         summary="Create role-module permission mapping",
         request=RoleModulePermissionSerializer,
@@ -569,7 +607,7 @@ class RoleModulePermissionAPIView(APIView):
             message="Role permissions saved successfully.",
             status_code=status.HTTP_200_OK if instance else status.HTTP_201_CREATED,
         )
-        
+
     @auto_schema(
         summary="Update role-module permission flags",
         params={"id*": int},
@@ -579,17 +617,25 @@ class RoleModulePermissionAPIView(APIView):
     def put(self, request):
         perm_id = request.query_params.get("id")
         if not perm_id:
-            return error_response(errors={"detail": "Query parameter ?id= is required."})
+            return error_response(
+                errors={"detail": "Query parameter ?id= is required."}
+            )
 
         try:
             obj = RoleModulePermission.objects.get(id=perm_id)
-            serializer = RoleModulePermissionSerializer(obj, data=request.data, partial=True)
+            serializer = RoleModulePermissionSerializer(
+                obj, data=request.data, partial=True
+            )
             serializer.is_valid(raise_exception=True)
             serializer.save()
             CacheHook.bump_version(CacheKeys.PERMISSIONS)
-            return success_response(data=serializer.data, message="Permissions updated.")
+            return success_response(
+                data=serializer.data, message="Permissions updated."
+            )
         except RoleModulePermission.DoesNotExist:
-            return error_response(errors={"detail": "Permission record not found."}, status_code=404)
+            return error_response(
+                errors={"detail": "Permission record not found."}, status_code=404
+            )
         except ValidationError as e:
             return error_response(errors=e.detail, message="Validation failed.")
 
@@ -600,13 +646,18 @@ class RoleModulePermissionAPIView(APIView):
     def delete(self, request):
         perm_id = request.query_params.get("id")
         if not perm_id:
-            return error_response(errors={"detail": "Query parameter ?id= is required."})
+            return error_response(
+                errors={"detail": "Query parameter ?id= is required."}
+            )
 
         deleted, _ = RoleModulePermission.objects.filter(id=perm_id).delete()
         CacheHook.bump_version(CacheKeys.PERMISSIONS)
         if not deleted:
-            return error_response(errors={"detail": "Permission record not found."}, status_code=404)
+            return error_response(
+                errors={"detail": "Permission record not found."}, status_code=404
+            )
         return success_response(message="Permission record deleted.")
+
 
 class UserView(APIView):
     permission_classes = [IsAuthenticated]
@@ -620,7 +671,14 @@ class UserView(APIView):
     )
     def get(self, request):
         user_id = request.query_params.get("id")
-        base_qs = User.objects.select_related("student_profile", "faculty_profile",).prefetch_related("roles", "addresses").order_by("-date_joined")
+        base_qs = (
+            User.objects.select_related(
+                "student_profile",
+                "faculty_profile",
+            )
+            .prefetch_related("roles", "addresses")
+            .order_by("-date_joined")
+        )
 
         if user_id:
             try:
@@ -639,7 +697,7 @@ class UserView(APIView):
 
         role_code = request.query_params.get("role")
         is_approved = request.query_params.get("is_approved")
-        
+
         search = request.query_params.get("search", "").strip()
 
         queryset = base_qs
@@ -655,7 +713,9 @@ class UserView(APIView):
                 | Q(username__icontains=search)
             )
 
-        serializer = UserSerializer(queryset.distinct(), many=True, context={"request": request})
+        serializer = UserSerializer(
+            queryset.distinct(), many=True, context={"request": request}
+        )
         return success_response(
             data=serializer.data,
             message="Users retrieved successfully.",
@@ -772,6 +832,7 @@ class UserView(APIView):
                 status_code=status.HTTP_404_NOT_FOUND,
             )
 
+
 class UserAddressView(APIView):
     """
     GET    /api/auth/addresses/         -> List user's saved addresses (or ?id= for single)
@@ -781,7 +842,7 @@ class UserAddressView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
-    
+
     @auto_schema(
         summary="Get user's saved addresses or a single address by ID",
         params={"id": int},
@@ -826,7 +887,7 @@ class UserAddressView(APIView):
             message="Address saved successfully.",
             status_code=status.HTTP_201_CREATED,
         )
-        
+
     @auto_schema(
         summary="Update an existing address",
         params={"id*": int},
@@ -854,8 +915,10 @@ class UserAddressView(APIView):
             return error_response(errors=e.detail, message="Invalid address update.")
 
         serializer.save()
-        return success_response(data=serializer.data, message="Address updated successfully.")
-    
+        return success_response(
+            data=serializer.data, message="Address updated successfully."
+        )
+
     @auto_schema(
         summary="Delete a saved address",
         params={"id*": int},
@@ -892,7 +955,7 @@ class ForgotPasswordAPIView(APIView):
     Endpoint: POST /api/auth/forgot-password/
     Generates a secure cryptographic reset link and sends it to the user's email.
     """
-    
+
     permission_classes = [AllowAny]
 
     @auto_schema(
@@ -920,7 +983,7 @@ class ResetPasswordAPIView(APIView):
     Endpoint: POST /api/auth/reset-password/
     Validates uid + token and updates the user's password.
     """
-    
+
     permission_classes = [AllowAny]
 
     @auto_schema(
@@ -958,8 +1021,9 @@ class ResetPasswordAPIView(APIView):
             data=None,
             message="Your account password has been changed successfully. You may now log in.",
         )
-        
-#student bulk upload
+
+
+# student bulk upload
 class BulkStudentImportView(APIView):
     MODULE_NAME = "College Partnerships"
     permission_classes = [IsAuthenticated]
@@ -969,14 +1033,20 @@ class BulkStudentImportView(APIView):
     def _is_admin_user(user) -> bool:
         if not user or not user.is_authenticated:
             return False
-        return user.is_superuser or user.roles.filter(
-            code__in=["ADMIN", "SUPERUSER"],
-            is_active=True,
-        ).exists()
+        return (
+            user.is_superuser
+            or user.roles.filter(
+                code__in=["ADMIN", "SUPERUSER"],
+                is_active=True,
+            ).exists()
+        )
 
     def get_permissions(self):
         flag = "is_download" if self.request.method == "GET" else "is_upload"
-        return [IsAuthenticated(), HasModulePermission.for_module(self.MODULE_NAME, flag)()]
+        return [
+            IsAuthenticated(),
+            HasModulePermission.for_module(self.MODULE_NAME, flag)(),
+        ]
 
     @auto_schema(
         summary="Download sample Excel template for bulk student registration",
@@ -987,7 +1057,9 @@ class BulkStudentImportView(APIView):
             buffer.getvalue(),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-        response["Content-Disposition"] = 'attachment; filename="SKM_Student_Bulk_Import_Template.xlsx"'
+        response["Content-Disposition"] = (
+            'attachment; filename="SKM_Student_Bulk_Import_Template.xlsx"'
+        )
         return response
 
     @auto_schema(
@@ -1013,10 +1085,14 @@ class BulkStudentImportView(APIView):
 
         excel_file = request.FILES.get("file")
         if not excel_file:
-            return error_response(message="Please upload an Excel (.xlsx) file under the 'file' key.")
+            return error_response(
+                message="Please upload an Excel (.xlsx) file under the 'file' key."
+            )
 
         if not excel_file.name.lower().endswith(".xlsx"):
-            return error_response(message="Invalid file format. Only .xlsx files are supported.")
+            return error_response(
+                message="Invalid file format. Only .xlsx files are supported."
+            )
 
         default_college_name = (
             request.data.get("college_name")

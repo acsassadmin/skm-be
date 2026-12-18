@@ -5,20 +5,18 @@ from datetime import datetime, time
 from decimal import Decimal
 from io import BytesIO
 
+import openpyxl
 from django.db import models
 from django.db.models import Count, F, Q, Sum
-from django.db.models.functions import Coalesce, TruncDate, TruncMonth
+from django.db.models.functions import Coalesce
 from django.utils import timezone
-import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from orders.models import Order, OrderItem, Refund
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-
-from orders.models import Order, OrderItem, Refund
-
 
 # Per Section 22.4 of SKM Electronics Agreement:
 # Cancelled, returned, and refunded orders shall not be treated as successful sales.
@@ -71,6 +69,8 @@ def resolve_date_range(
     start_dt = timezone.make_aware(datetime.combine(s_date, time.min), tz)
     end_dt = timezone.make_aware(datetime.combine(e_date, time.max), tz)
     return start_dt, end_dt, label
+
+
 def build_sales_report_data(
     period: str = "monthly",
     start_date: str | None = None,
@@ -85,16 +85,18 @@ def build_sales_report_data(
     orders_qs = Order.objects.filter(created_at__range=(start_dt, end_dt))
 
     # Successful paid orders queryset (strictly excludes cancelled/returned/refunded)
-    valid_orders_qs = orders_qs.filter(
-        payment_status=Order.PaymentStatus.PAID
-    ).exclude(status__in=EXCLUDED_ORDER_STATUSES)
+    valid_orders_qs = orders_qs.filter(payment_status=Order.PaymentStatus.PAID).exclude(
+        status__in=EXCLUDED_ORDER_STATUSES
+    )
 
     # 1. Order status counts
     counts = orders_qs.aggregate(
         total_orders=Count("id"),
         completed_orders=Count(
             "id",
-            filter=Q(status=Order.Status.DELIVERED, payment_status=Order.PaymentStatus.PAID),
+            filter=Q(
+                status=Order.Status.DELIVERED, payment_status=Order.PaymentStatus.PAID
+            ),
         ),
         active_paid_orders=Count(
             "id",
@@ -139,10 +141,15 @@ def build_sales_report_data(
     )
 
     net_sales_excl_tax = max(
-        zero, rev["gross_subtotal"] - rev["total_discounts"] - refund_agg["refunded_subtotal"]
+        zero,
+        rev["gross_subtotal"]
+        - rev["total_discounts"]
+        - refund_agg["refunded_subtotal"],
     )
     net_tax_collected = max(zero, rev["total_tax"] - refund_agg["refunded_tax"])
-    net_revenue_incl_tax = max(zero, rev["gross_paid_total"] - refund_agg["refunded_total"])
+    net_revenue_incl_tax = max(
+        zero, rev["gross_paid_total"] - refund_agg["refunded_total"]
+    )
 
     # 4. Customer vs. Dealer revenue split
     segment_rows = (
@@ -235,14 +242,20 @@ def build_sales_report_data(
     #     for row in trend_rows
     #     if row["bucket"] is not None
     # ]
-    
+
     trend_buckets = defaultdict(lambda: {"orders_count": 0, "revenue": zero})
     fmt = "%Y-%m" if period == "annual" else "%Y-%m-%d"
 
-    for created_at, total_amount in valid_orders_qs.values_list("created_at", "total_amount"):
+    for created_at, total_amount in valid_orders_qs.values_list(
+        "created_at", "total_amount"
+    ):
         if created_at is None:
             continue
-        local_dt = timezone.localtime(created_at) if timezone.is_aware(created_at) else created_at
+        local_dt = (
+            timezone.localtime(created_at)
+            if timezone.is_aware(created_at)
+            else created_at
+        )
         key = local_dt.strftime(fmt)
         trend_buckets[key]["orders_count"] += 1
         trend_buckets[key]["revenue"] += total_amount or zero
@@ -283,19 +296,27 @@ def build_sales_report_data(
         "coupon_performance": coupon_performance,
         "sales_trend": sales_trend,
     }
+
+
 def export_sales_report_excel(report_data: dict) -> BytesIO:
     """Generates a multi-sheet openpyxl Excel report for SKM Electronics."""
     wb = openpyxl.Workbook()
-    header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+    header_fill = PatternFill(
+        start_color="1F4E78", end_color="1F4E78", fill_type="solid"
+    )
     header_font = Font(color="FFFFFF", bold=True)
     title_font = Font(size=14, bold=True)
 
     # Sheet 1: Executive Summary
     ws_sum = wb.active
     ws_sum.title = "Executive_Summary"
-    ws_sum["A1"] = f"SKM Electronics - Sales & Revenue Report ({report_data['period_label']})"
+    ws_sum["A1"] = (
+        f"SKM Electronics - Sales & Revenue Report ({report_data['period_label']})"
+    )
     ws_sum["A1"].font = title_font
-    ws_sum["A2"] = f"Date Range: {report_data['start_date']} to {report_data['end_date']}"
+    ws_sum["A2"] = (
+        f"Date Range: {report_data['start_date']} to {report_data['end_date']}"
+    )
 
     ws_sum.append([])
     ws_sum.append(["Metric", "Value"])
@@ -308,7 +329,12 @@ def export_sales_report_excel(report_data: dict) -> BytesIO:
 
     ws_sum.append([])
     ws_sum.append(
-        ["Customer Segment Breakdown", "Orders", "Net Revenue (INR)", "GST Collected (INR)"]
+        [
+            "Customer Segment Breakdown",
+            "Orders",
+            "Net Revenue (INR)",
+            "GST Collected (INR)",
+        ]
     )
     seg_header_row = ws_sum.max_row
     for cell in ws_sum[seg_header_row]:
@@ -317,7 +343,12 @@ def export_sales_report_excel(report_data: dict) -> BytesIO:
 
     for seg in report_data["customer_vs_dealer"]:
         ws_sum.append(
-            [seg["segment"], seg["orders_count"], seg["net_revenue"], seg["tax_collected"]]
+            [
+                seg["segment"],
+                seg["orders_count"],
+                seg["net_revenue"],
+                seg["tax_collected"],
+            ]
         )
 
     # Sheet 2: Product-Wise Revenue
@@ -337,7 +368,6 @@ def export_sales_report_excel(report_data: dict) -> BytesIO:
         cell.fill = header_fill
         cell.font = header_font
         cell.alignment = Alignment(horizontal="center")
-
 
     for p in report_data["product_wise_revenue"]:
         ws_prod.append(
@@ -368,7 +398,6 @@ def export_sales_report_excel(report_data: dict) -> BytesIO:
         cell.font = header_font
         cell.alignment = Alignment(horizontal="center")
 
-
     for c in report_data["coupon_performance"]:
         ws_coup.append(
             [
@@ -387,11 +416,12 @@ def export_sales_report_excel(report_data: dict) -> BytesIO:
             col_letter = get_column_letter(col[0].column)
             ws.column_dimensions[col_letter].width = min(max_len + 4, 42)
 
-
     buf = BytesIO()
     wb.save(buf)
     buf.seek(0)
     return buf
+
+
 def export_sales_report_pdf(report_data: dict) -> BytesIO:
     """Generates a downloadable landscape A4 PDF business statement via ReportLab."""
     buf = BytesIO()
@@ -468,9 +498,19 @@ def export_sales_report_pdf(report_data: dict) -> BytesIO:
     elements.append(Spacer(1, 18))
 
     # Product-wise Revenue Table (total width = 780 pts)
-    elements.append(Paragraph("<b>Product-Wise Revenue Breakdown</b>", styles["Heading3"]))
+    elements.append(
+        Paragraph("<b>Product-Wise Revenue Breakdown</b>", styles["Heading3"])
+    )
     prod_data = [
-        ["SKU", "Product Name", "HSN", "Units", "Subtotal (INR)", "GST (INR)", "Total (INR)"]
+        [
+            "SKU",
+            "Product Name",
+            "HSN",
+            "Units",
+            "Subtotal (INR)",
+            "GST (INR)",
+            "Total (INR)",
+        ]
     ]
     for p in report_data["product_wise_revenue"][:50]:
         prod_data.append(
@@ -486,7 +526,15 @@ def export_sales_report_pdf(report_data: dict) -> BytesIO:
         )
     if len(prod_data) == 1:
         prod_data.append(
-            ["-", "No completed product sales in selected period", "-", "0", "0.00", "0.00", "0.00"]
+            [
+                "-",
+                "No completed product sales in selected period",
+                "-",
+                "0",
+                "0.00",
+                "0.00",
+                "0.00",
+            ]
         )
 
     t_prod = Table(prod_data, colWidths=[95, 245, 70, 55, 105, 95, 115])

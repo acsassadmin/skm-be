@@ -1,22 +1,24 @@
-from django.core.files.base import ContentFile
-from django.db import models
-from django.urls import reverse 
-from django.utils import timezone
-from django.utils.text import slugify
-from decimal import Decimal
-from datetime import timedelta
 import io
 import uuid
+from datetime import timedelta
+from decimal import Decimal
+
 import qrcode
-
-
-
-from accounts.models import  StudentProfile, User
+from accounts.models import StudentProfile, User
+from django.core.files.base import ContentFile
+from django.db import models
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.text import slugify
 
 
 class Department(models.Model):
-    name = models.CharField(max_length=150, unique=True)  # e.g., Computer Science and Engineering
-    code = models.CharField(max_length=20, unique=True, blank=True)  # e.g., CSE, ECE, MECH
+    name = models.CharField(
+        max_length=150, unique=True
+    )  # e.g., Computer Science and Engineering
+    code = models.CharField(
+        max_length=20, unique=True, blank=True
+    )  # e.g., CSE, ECE, MECH
     slug = models.SlugField(max_length=160, unique=True, blank=True)
     description = models.TextField(blank=True)
     icon = models.ImageField(upload_to="academics/departments/", null=True, blank=True)
@@ -34,12 +36,15 @@ class Department(models.Model):
             self.code = self.code.strip().upper()
         else:
             # Auto-generate short code from uppercase initials if not provided (e.g., "Computer Science" -> "CS")
-            initials = "".join(word[0] for word in self.name.split() if word[0].isalpha()).upper()
+            initials = "".join(
+                word[0] for word in self.name.split() if word[0].isalpha()
+            ).upper()
             self.code = (initials or slugify(self.name)[:6]).upper()
         super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.name} ({self.code})"
+
 
 class Mentor(models.Model):
     """Independent Faculty or Industry Mentor assignable to any Project or Internship."""
@@ -91,8 +96,8 @@ class Mentor(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.designation})" if self.designation else self.name
-    
-    
+
+
 class Project(models.Model):
     class ProjectType(models.TextChoices):
         FINAL_YEAR = "FINAL_YEAR", "Final Year Project"
@@ -104,7 +109,7 @@ class Project(models.Model):
         BEGINNER = "BEGINNER", "Beginner"
         INTERMEDIATE = "INTERMEDIATE", "Intermediate"
         ADVANCED = "ADVANCED", "Advanced"
-    
+
     mentors = models.ManyToManyField(
         Mentor,
         blank=True,
@@ -116,13 +121,19 @@ class Project(models.Model):
     )
     title = models.CharField(max_length=200)
     slug = models.SlugField(max_length=220, unique=True, blank=True)
-    project_code = models.CharField(max_length=60, unique=True, db_index=True)  # e.g., PRJ-CSE-001
+    project_code = models.CharField(
+        max_length=60, unique=True, db_index=True
+    )  # e.g., PRJ-CSE-001
     project_type = models.CharField(
         max_length=20, choices=ProjectType.choices, default=ProjectType.FINAL_YEAR
     )
-    domain = models.CharField(max_length=120, blank=True)  # e.g., IoT, AI/ML, Embedded, Web, Robotics
+    domain = models.CharField(
+        max_length=120, blank=True
+    )  # e.g., IoT, AI/ML, Embedded, Web, Robotics
     difficulty_level = models.CharField(
-        max_length=20, choices=DifficultyLevel.choices, default=DifficultyLevel.INTERMEDIATE
+        max_length=20,
+        choices=DifficultyLevel.choices,
+        default=DifficultyLevel.INTERMEDIATE,
     )
 
     thumbnail_image = models.ImageField(
@@ -131,10 +142,18 @@ class Project(models.Model):
         null=True,
     )
     short_description = models.CharField(max_length=300, blank=True)
-    abstract = models.TextField(help_text="Detailed project abstract & problem statement")
-    description = models.TextField(blank=True, help_text="System architecture, working methodology & features")
-    tech_stack = models.JSONField(default=list, blank=True)  # e.g., ["Python", "ESP32", "React", "MQTT"]
-    deliverables = models.JSONField(default=list, blank=True)  # e.g., ["Source Code", "Circuit Diagram", "IEEE Paper", "PPT"]
+    abstract = models.TextField(
+        help_text="Detailed project abstract & problem statement"
+    )
+    description = models.TextField(
+        blank=True, help_text="System architecture, working methodology & features"
+    )
+    tech_stack = models.JSONField(
+        default=list, blank=True
+    )  # e.g., ["Python", "ESP32", "React", "MQTT"]
+    deliverables = models.JSONField(
+        default=list, blank=True
+    )  # e.g., ["Source Code", "Circuit Diagram", "IEEE Paper", "PPT"]
 
     # Documentation & Abstract Files
     abstract_file = models.FileField(
@@ -162,14 +181,14 @@ class Project(models.Model):
         default=Decimal("0.00"),
         help_text="Total estimated project cost (auto-updated from components or set manually)",
     )
-    
+
     project_cost = models.DecimalField(
-            max_digits=10,
-            decimal_places=2,
-            default = Decimal("0.00"),
-            help_text=" Total  project cost ",
-        )
-    
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text=" Total  project cost ",
+    )
+
     duration_weeks = models.PositiveIntegerField(default=8)
 
     # Engagement & Flags (Matching Product structure)
@@ -195,9 +214,7 @@ class Project(models.Model):
 
     def recalculate_budget(self):
         """Recalculates estimated_budget from its component list if components exist."""
-        total = sum(
-            (item.unit_cost * item.quantity) for item in self.components.all()
-        )
+        total = sum((item.unit_cost * item.quantity) for item in self.components.all())
         if total > 0:
             self.estimated_budget = total
             self.save(update_fields=["estimated_budget", "updated_at"])
@@ -221,7 +238,9 @@ class ProjectComponent(models.Model):
     component_type = models.CharField(
         max_length=20, choices=ComponentType.choices, default=ComponentType.HARDWARE
     )
-    specification = models.CharField(max_length=255, blank=True)  # e.g., 3.3V Wi-Fi + Bluetooth Dual Core
+    specification = models.CharField(
+        max_length=255, blank=True
+    )  # e.g., 3.3V Wi-Fi + Bluetooth Dual Core
     quantity = models.PositiveIntegerField(default=1)
     unit_cost = models.DecimalField(
         max_digits=10, decimal_places=2, default=Decimal("0.00")
@@ -267,9 +286,9 @@ class ProjectImage(models.Model):
 
     def save(self, *args, **kwargs):
         if self.is_primary:
-            ProjectImage.objects.filter(
-                project=self.project, is_primary=True
-            ).exclude(pk=self.pk).update(is_primary=False)
+            ProjectImage.objects.filter(project=self.project, is_primary=True).exclude(
+                pk=self.pk
+            ).update(is_primary=False)
         super().save(*args, **kwargs)
 
 
@@ -371,9 +390,8 @@ class ProjectOrders(models.Model):
         default=Decimal("0.00"),
         help_text="Total fee paid by the student so far",
     )
-    
-    delivered_at = models.DateTimeField(null=True, blank=True)
 
+    delivered_at = models.DateTimeField(null=True, blank=True)
 
     # Step 4: Execution Tracking
     progress_status = models.CharField(
@@ -420,15 +438,17 @@ class ProjectOrders(models.Model):
         # Default total_budget from the selected project's project_cost if not manually set
         if self.total_budget == Decimal("0.00") and self.project_id:
             self.total_budget = self.project.project_cost
-        
-        # Auto-set delivered_at and increment mentor's guided count once on delivery
-        if self.progress_status == self.ProgressStatus.DELIVERED and not self.delivered_at:
-                self.delivered_at = timezone.now()
-                if self.assigned_mentor_id:
-                    Mentor.objects.filter(pk=self.assigned_mentor_id).update(
-                        projects_guided_count=models.F("projects_guided_count") + 1
-                    )
 
+        # Auto-set delivered_at and increment mentor's guided count once on delivery
+        if (
+            self.progress_status == self.ProgressStatus.DELIVERED
+            and not self.delivered_at
+        ):
+            self.delivered_at = timezone.now()
+            if self.assigned_mentor_id:
+                Mentor.objects.filter(pk=self.assigned_mentor_id).update(
+                    projects_guided_count=models.F("projects_guided_count") + 1
+                )
 
         super().save(*args, **kwargs)
 
@@ -442,8 +462,12 @@ class ProjectOrders(models.Model):
 class InternshipProgram(models.Model):
     """Predefined internship tracks/domains offered on the portal."""
 
-    title = models.CharField(max_length=150)  # e.g., Full Stack Web Development, AI/ML, IoT
-    department = models.CharField(max_length=100, blank=True)  # e.g., CSE, ECE, Mechanical
+    title = models.CharField(
+        max_length=150
+    )  # e.g., Full Stack Web Development, AI/ML, IoT
+    department = models.CharField(
+        max_length=100, blank=True
+    )  # e.g., CSE, ECE, Mechanical
     description = models.TextField(blank=True)
     default_duration_days = models.PositiveIntegerField(default=30)
     fee = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
@@ -492,7 +516,9 @@ class InternshipRegistration(models.Model):
 
     # Unique Tracking Identifiers (for admin tracking & QR certificate verification)
     registration_id = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
-    application_number = models.CharField(max_length=25, unique=True, blank=True, db_index=True)
+    application_number = models.CharField(
+        max_length=25, unique=True, blank=True, db_index=True
+    )
 
     # Linked User & Allocated Faculty Mentor
     user = models.ForeignKey(
@@ -514,9 +540,7 @@ class InternshipRegistration(models.Model):
     # Current Student-Specific Fields (Null/Blank if Graduate)
     current_year = models.PositiveSmallIntegerField(null=True, blank=True)
     current_semester = models.PositiveSmallIntegerField(null=True, blank=True)
-    noc_document = models.FileField(
-        upload_to="internships/noc/", null=True, blank=True
-    )
+    noc_document = models.FileField(upload_to="internships/noc/", null=True, blank=True)
 
     # Passed-Out / Graduate-Specific Fields (Null/Blank if Student)
     employment_status = models.CharField(
@@ -581,7 +605,7 @@ class InternshipRegistration(models.Model):
     def __str__(self):
         domain_name = self.program.title if self.program else self.custom_domain
         return f"{self.application_number} - {self.user.full_name} ({domain_name})"
-    
+
     def generate_attendance_schedule(self, skip_sundays=True):
         """
         Generates daily InternshipAttendance rows for `self.duration_days`
@@ -637,7 +661,10 @@ class InternshipRegistration(models.Model):
                 .values_list("status", flat=True)
                 .first()
             )
-            if old_status != self.ApplicationStatus.APPROVED and self.status == self.ApplicationStatus.APPROVED:
+            if (
+                old_status != self.ApplicationStatus.APPROVED
+                and self.status == self.ApplicationStatus.APPROVED
+            ):
                 is_approving = True
         elif self.status == self.ApplicationStatus.APPROVED:
             is_approving = True
@@ -760,9 +787,9 @@ class InternshipCertificate(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
+
     activity_video_url = models.URLField(blank=True)
-    activity_video_file = models.FileField( 
+    activity_video_file = models.FileField(
         upload_to="internships/certificates/videos/", blank=True, null=True
     )
 
@@ -770,11 +797,11 @@ class InternshipCertificate(models.Model):
         ordering = ["-issued_date", "-created_at"]
 
     def get_verification_url(self, base_url="https://yourdomain.com"):
-            path = reverse(
-                "verify-internship-certificate",
-                kwargs={"token": self.verification_token},
-            )
-            return f"{base_url.rstrip('/')}{path}"
+        path = reverse(
+            "verify-internship-certificate",
+            kwargs={"token": self.verification_token},
+        )
+        return f"{base_url.rstrip('/')}{path}"
 
     def generate_qr_image(self, base_url="https://yourdomain.com"):
         qr = qrcode.QRCode(

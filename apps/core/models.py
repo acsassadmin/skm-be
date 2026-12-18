@@ -1,5 +1,6 @@
 from django.db import models
 
+
 class Contact(models.Model):
     full_name = models.CharField(max_length=150)
     email_address = models.EmailField()
@@ -7,9 +8,9 @@ class Contact(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ['-created_at']
-        verbose_name = 'Contact Message'
-        verbose_name_plural = 'Contact Messages'
+        ordering = ["-created_at"]
+        verbose_name = "Contact Message"
+        verbose_name_plural = "Contact Messages"
 
     def __str__(self):
         return f"{self.full_name} ({self.email_address})"
@@ -17,29 +18,27 @@ class Contact(models.Model):
 
 class Enquiry(models.Model):
     REFERRAL_CHOICES = [
-        ('google', 'Google / Search Engine'),
-        ('social_media', 'Social Media'),
-        ('referral', 'Friend / Colleague Referral'),
-        ('advertisement', 'Online Advertisement'),
-        ('other', 'Other'),
+        ("google", "Google / Search Engine"),
+        ("social_media", "Social Media"),
+        ("referral", "Friend / Colleague Referral"),
+        ("advertisement", "Online Advertisement"),
+        ("other", "Other"),
     ]
 
     SUBJECT_CHOICES = [
-        ('product_enquiry', 'Product enquiry'),
-        ('custom_engineering_project', 'Custom engineering project'),
-        ('training_internship', 'Training / internship'),
-        ('institutional_collaboration', 'Institutional collaboration'),
-        ('service_maintenance', 'Service & maintenance'),
-        ('other', 'Other'),
+        ("product_enquiry", "Product enquiry"),
+        ("custom_engineering_project", "Custom engineering project"),
+        ("training_internship", "Training / internship"),
+        ("institutional_collaboration", "Institutional collaboration"),
+        ("service_maintenance", "Service & maintenance"),
+        ("other", "Other"),
     ]
 
     full_name = models.CharField(max_length=150)
     email_address = models.EmailField()
     phone_number = models.CharField(max_length=20)
     company_name = models.CharField(
-        max_length=200, 
-        blank=True, 
-        help_text="Optional: Company or Organization Name"
+        max_length=200, blank=True, help_text="Optional: Company or Organization Name"
     )
     subject = models.CharField(
         max_length=100,
@@ -54,9 +53,9 @@ class Enquiry(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ['-created_at']
-        verbose_name = 'Enquiry'
-        verbose_name_plural = 'Enquiries'
+        ordering = ["-created_at"]
+        verbose_name = "Enquiry"
+        verbose_name_plural = "Enquiries"
 
     def __str__(self):
         return f"{self.subject} - {self.full_name}"

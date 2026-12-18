@@ -1,7 +1,6 @@
+from catalogue.models import InventoryLog, Product
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
-
-from catalogue.models import InventoryLog, Product
 
 
 @transaction.atomic
@@ -24,7 +23,9 @@ def adjust_product_stock(
     try:
         product = Product.objects.select_for_update().get(pk=product_id)
     except Product.DoesNotExist:
-        raise ValidationError({"product_id": f"Product with id={product_id} not found."})
+        raise ValidationError(
+            {"product_id": f"Product with id={product_id} not found."}
+        )
 
     stock_before = product.stock_quantity
     stock_after = stock_before + quantity_change
