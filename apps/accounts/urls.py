@@ -20,6 +20,12 @@ urlpatterns = [
         name="role-module-permissions",
     ),
     path("modules/", ModuleAPIView.as_view(), name="modules"),
+    path("submodules/", SubModuleAPIView.as_view(), name="submodules"),
+    path(
+        "role-submodule-permissions/",
+        RoleSubModulePermissionAPIView.as_view(),
+        name="role-submodule-permissions",
+    ),
     path("forgot-password/", ForgotPasswordAPIView.as_view(), name="forgot-password"),
     path("reset-password/", ResetPasswordAPIView.as_view(), name="reset-password"),
     path(

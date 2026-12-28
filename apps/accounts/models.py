@@ -37,7 +37,21 @@ class Module(models.Model):
 
     def __str__(self):
         return f"{self.name}-{self.navigate_route}"
+    
+class SubModule(models.Model):
+    module = models.ForeignKey(
+        Module, on_delete=models.CASCADE, related_name="sub_modules"
+    )
+    name = models.CharField(max_length=100)
+    navigate_route = models.CharField(max_length=150, null=True, blank=True)
+    is_active = models.BooleanField(default=True)
 
+    class Meta:
+        unique_together = ("module", "name")
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.module.name} -> {self.name}"
 
 class RoleModulePermission(models.Model):
     role = models.ForeignKey(
@@ -59,8 +73,28 @@ class RoleModulePermission(models.Model):
     def __str__(self):
         return f"{self.role.code} -> {self.module.name}"
 
+class RoleSubModulePermission(models.Model):
+    role = models.ForeignKey(
+        Role, on_delete=models.CASCADE, related_name="sub_module_permissions"
+    )
+    sub_module = models.ForeignKey(
+        SubModule, on_delete=models.CASCADE, related_name="role_permissions"
+    )
+
+    is_view = models.BooleanField(default=True)
+    is_upload = models.BooleanField(default=False)
+    is_update = models.BooleanField(default=False)
+    is_delete = models.BooleanField(default=False)
+    is_download = models.BooleanField(default=False)
+
+    class Meta:
+        unique_together = ("role", "sub_module")
+
+    def __str__(self):
+        return f"{self.role.code} -> {self.sub_module.module.name} / {self.sub_module.name}"
 
 class User(AbstractUser):
+
     email = models.EmailField(unique=True)
     phone = models.CharField(max_length=15, blank=True, db_index=True)
     full_name = models.CharField(max_length=150)

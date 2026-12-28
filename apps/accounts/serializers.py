@@ -40,11 +40,60 @@ class RoleSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class SubModuleSerializer(serializers.ModelSerializer):
+    module_name = serializers.CharField(source="module.name", read_only=True)
+
+    class Meta:
+        model = SubModule
+        fields = ["id", "module", "module_name", "name", "navigate_route", "is_active"]
+        read_only_fields = ["id", "module_name"]
+
+
 class ModuleSerializer(serializers.ModelSerializer):
+    sub_modules = SubModuleSerializer(many=True, read_only=True)
+
     class Meta:
         model = Module
-        fields = ["id", "name", "navigate_route", "is_active"]
-        read_only_fields = ["id"]
+        fields = ["id", "name", "navigate_route", "is_active", "sub_modules"]
+        read_only_fields = ["id", "sub_modules"]
+
+
+class RoleSubModulePermissionSerializer(serializers.ModelSerializer):
+    role_name = serializers.CharField(source="role.name", read_only=True)
+    role_code = serializers.CharField(source="role.code", read_only=True)
+    module_name = serializers.CharField(
+        source="sub_module.module.name", read_only=True
+    )
+    submodule_name = serializers.CharField(source="submodule.name", read_only=True)
+    navigate_route = serializers.CharField(
+        source="sub_module.navigate_route", read_only=True
+    )
+
+    class Meta:
+        model = RoleSubModulePermission
+        fields = [
+            "id",
+            "role",
+            "role_name",
+            "role_code",
+            "sub_module",
+            "submodule_name",
+            "module_name",
+            "navigate_route",
+            "is_view",
+            "is_upload",
+            "is_update",
+            "is_delete",
+            "is_download",
+        ]
+        read_only_fields = [
+            "id",
+            "role_name",
+            "role_code",
+            "submodule_name",
+            "module_name",
+            "navigate_route",
+        ]
 
 
 class RoleModulePermissionSerializer(serializers.ModelSerializer):

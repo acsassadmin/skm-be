@@ -1,10 +1,12 @@
 from academics.models import *
 from accounts.services.otp_service import send_otp_notification
+from accounts.services.permission_service import build_user_permissions_payload
 from accounts.services.student_excel_service import *
 from core.cache_constants import *
 from core.cache_hooks import *
 from core.schema import auto_schema
 from django.contrib.auth.tokens import default_token_generator
+from django.db import transaction
 from django.db.models import ProtectedError
 from django.http import HttpResponse
 from django.utils import timezone
@@ -360,58 +362,9 @@ class UserPermissionsAPIView(APIView):
                 status_code=status.HTTP_403_FORBIDDEN,
             )
 
-        if user.is_superuser:
-            modules = [
-                {
-                    "id": m.id,
-                    "name": m.name,
-                    "navigate_route": m.navigate_route,
-                    "is_view": True,
-                    "is_upload": True,
-                    "is_update": True,
-                    "is_delete": True,
-                    "is_download": True,
-                }
-                for m in Module.objects.filter(is_active=True)
-            ]
-            return success_response(
-                data={"roles": ["SUPERUSER"], "modules": modules},
-                message="Permissions fetched successfully.",
-            )
-
-        active_roles = list(user.roles.filter(is_active=True).values_list("id", "code"))
-        role_ids = [r[0] for r in active_roles]
-        role_codes = [r[1] for r in active_roles]
-
-        perms = RoleModulePermission.objects.filter(
-            role_id__in=role_ids,
-            module__is_active=True,
-        ).select_related("module")
-
-        merged = {}
-        for p in perms:
-            m = p.module
-            if m.id not in merged:
-                merged[m.id] = {
-                    "id": m.id,
-                    "name": m.name,
-                    "navigate_route": m.navigate_route,
-                    "is_view": False,
-                    "is_upload": False,
-                    "is_update": False,
-                    "is_delete": False,
-                    "is_download": False,
-                }
-            merged[m.id]["is_view"] |= p.is_view
-            merged[m.id]["is_upload"] |= p.is_upload
-            merged[m.id]["is_update"] |= p.is_update
-            merged[m.id]["is_delete"] |= p.is_delete
-            merged[m.id]["is_download"] |= p.is_download
-
-        visible_modules = [item for item in merged.values() if item["is_view"]]
-
+        # Modules carry their visible submodules nested under 'submodules'.
         return success_response(
-            data={"roles": role_codes, "modules": visible_modules},
+            data=build_user_permissions_payload(user),
             message="Permissions fetched successfully.",
         )
 
@@ -426,6 +379,7 @@ class ModuleAPIView(APIView):
     """
 
     permission_classes = [IsAuthenticated]
+    pagination_class = StandardPagination
 
     @auto_schema(
         summary="Get all modules or a single module by ID",
@@ -438,17 +392,30 @@ class ModuleAPIView(APIView):
     )
     def get(self, request):
         mod_id = request.query_params.get("id")
+        is_dropdown = request.query_params.get("is_dropdown", "").lower() == "true"
+
         if mod_id:
             try:
-                obj = Module.objects.get(id=mod_id)
+                obj = Module.objects.prefetch_related("sub_modules").get(id=mod_id)
                 return success_response(data=ModuleSerializer(obj).data)
             except Module.DoesNotExist:
                 return error_response(
                     errors={"detail": "Module not found."}, status_code=404
                 )
 
-        qs = Module.objects.all().order_by("id")
-        return success_response(data=ModuleSerializer(qs, many=True).data)
+        qs = Module.objects.prefetch_related("sub_modules").order_by("id")
+
+        search = request.query_params.get("search", "").strip()
+        if search:
+            qs = qs.filter(name__icontains=search)
+
+        if is_dropdown:
+            return success_response(data=ModuleSerializer(qs, many=True).data)
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        serializer = ModuleSerializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
 
     @auto_schema(
         summary="Create a new module",
@@ -655,6 +622,254 @@ class RoleModulePermissionAPIView(APIView):
             )
 
         deleted, _ = RoleModulePermission.objects.filter(id=perm_id).delete()
+        CacheHook.bump_version(CacheKeys.PERMISSIONS)
+        if not deleted:
+            return error_response(
+                errors={"detail": "Permission record not found."}, status_code=404
+            )
+        return success_response(message="Permission record deleted.")
+
+
+class SubModuleAPIView(APIView):
+    """
+    GET    /api/auth/submodules/             -> List all (filter ?module_id=) or ?id=1
+    POST   /api/auth/submodules/             -> Create (admin only)
+    PUT    /api/auth/submodules/?id=1        -> Update (admin only)
+    DELETE /api/auth/submodules/?id=1        -> Delete (admin only)
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), IsAdminUser()]
+
+    @auto_schema(
+        summary="Get submodules (all, by module_id, or single by id)",
+        params={"id": int, "module_id": int},
+        response=SubModuleSerializer,
+        many=True,
+    )
+    @CacheHook.cache_api_response(
+        namespace=CacheKeys.PERMISSIONS, timeout=CacheTTL.LONG
+    )
+    def get(self, request):
+        sub_id = request.query_params.get("id")
+        if sub_id:
+            try:
+                obj = SubModule.objects.select_related("module").get(id=sub_id)
+                return success_response(data=SubModuleSerializer(obj).data)
+            except SubModule.DoesNotExist:
+                return error_response(
+                    errors={"detail": "SubModule not found."}, status_code=404
+                )
+
+        qs = SubModule.objects.select_related("module").order_by("module_id", "id")
+        module_id = request.query_params.get("module_id")
+        if module_id:
+            qs = qs.filter(module_id=module_id)
+        return success_response(data=SubModuleSerializer(qs, many=True).data)
+
+    @auto_schema(
+        summary="Create a submodule",
+        request=SubModuleSerializer,
+        response=SubModuleSerializer,
+    )
+    def post(self, request):
+        try:
+            serializer = SubModuleSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            CacheHook.bump_version(CacheKeys.PERMISSIONS)
+            return success_response(
+                data=serializer.data,
+                message="SubModule created successfully.",
+                status_code=status.HTTP_201_CREATED,
+            )
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+    @auto_schema(
+        summary="Update a submodule",
+        params={"id*": int},
+        request=SubModuleSerializer,
+        response=SubModuleSerializer,
+    )
+    def put(self, request):
+        sub_id = request.query_params.get("id")
+        if not sub_id:
+            return error_response(
+                errors={"detail": "Query parameter ?id= is required."}
+            )
+        try:
+            obj = SubModule.objects.get(id=sub_id)
+            serializer = SubModuleSerializer(obj, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            CacheHook.bump_version(CacheKeys.PERMISSIONS)
+            return success_response(
+                data=serializer.data, message="SubModule updated successfully."
+            )
+        except SubModule.DoesNotExist:
+            return error_response(
+                errors={"detail": "SubModule not found."}, status_code=404
+            )
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+    @auto_schema(summary="Delete a submodule", params={"id*": int})
+    def delete(self, request):
+        sub_id = request.query_params.get("id")
+        if not sub_id:
+            return error_response(
+                errors={"detail": "Query parameter ?id= is required."}
+            )
+        deleted, _ = SubModule.objects.filter(id=sub_id).delete()
+        CacheHook.bump_version(CacheKeys.PERMISSIONS)
+        if not deleted:
+            return error_response(
+                errors={"detail": "SubModule not found."}, status_code=404
+            )
+        return success_response(message="SubModule deleted successfully.")
+
+
+class RoleSubModulePermissionAPIView(APIView):
+    """
+    Admin API to manage Role -> SubModule permissions (independent of module flags).
+    GET    /api/auth/role-submodule-permissions/          -> List all (?role_id= / ?submodule_id= / ?module_id=)
+    GET    /api/auth/role-submodule-permissions/?id=1     -> Single record
+    POST   /api/auth/role-submodule-permissions/          -> Create or update (upsert on role+submodule)
+    PUT    /api/auth/role-submodule-permissions/?id=1     -> Update flags
+    DELETE /api/auth/role-submodule-permissions/?id=1     -> Delete mapping
+    Writes are restricted to ADMIN/SUPERUSER roles or superusers.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), IsAdminUser()]
+
+    @auto_schema(
+        summary="Get role-submodule permissions (all, filtered, or single by id)",
+        params={"id": int, "role_id": int, "submodule_id": int, "module_id": int},
+        response=RoleSubModulePermissionSerializer,
+        many=True,
+    )
+    @CacheHook.cache_api_response(
+        namespace=CacheKeys.PERMISSIONS, timeout=CacheTTL.LONG
+    )
+    def get(self, request):
+        perm_id = request.query_params.get("id")
+        if perm_id:
+            try:
+                obj = RoleSubModulePermission.objects.select_related(
+                    "role", "sub_module__module"
+                ).get(id=perm_id)
+                return success_response(
+                    data=RoleSubModulePermissionSerializer(obj).data
+                )
+            except RoleSubModulePermission.DoesNotExist:
+                return error_response(
+                    errors={"detail": "Permission record not found."}, status_code=404
+                )
+
+        qs = RoleSubModulePermission.objects.select_related(
+            "role", "sub_module__module"
+        ).all()
+        if request.query_params.get("role_id"):
+            qs = qs.filter(role_id=request.query_params["role_id"])
+        if request.query_params.get("sub_module_id"):
+            qs = qs.filter(submodule_id=request.query_params["submodule_id"])
+        if request.query_params.get("module_id"):
+            qs = qs.filter(submodule__module_id=request.query_params["module_id"])
+        return success_response(
+            data=RoleSubModulePermissionSerializer(qs, many=True).data
+        )
+
+    @auto_schema(
+        summary="Create or update role-submodule permission mapping",
+        request=RoleSubModulePermissionSerializer,
+        response=RoleSubModulePermissionSerializer,
+    )
+    def post(self, request):
+        role_id = request.data.get("role")
+        sub_module_id = request.data.get("sub_module") or request.data.get("submodule")
+        if not role_id or not sub_module_id:
+            return error_response(
+                errors={"detail": "Both 'role' and 'sub_module' are required."},
+                message="Validation failed.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        payload = request.data.copy()
+        payload["sub_module"] = sub_module_id
+
+        with transaction.atomic():
+            instance = RoleSubModulePermission.objects.filter(
+                role_id=role_id, sub_module_id=sub_module_id
+            ).first()
+            serializer = RoleSubModulePermissionSerializer(
+                instance, data=payload, partial=bool(instance)
+            )
+            try:
+                serializer.is_valid(raise_exception=True)
+            except ValidationError as e:
+                return error_response(
+                    errors=e.detail,
+                    message="Validation failed.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+            serializer.save()
+            CacheHook.bump_version(CacheKeys.PERMISSIONS)
+        return success_response(
+            data=serializer.data,
+            message="Role submodule permissions saved successfully.",
+            status_code=status.HTTP_200_OK if instance else status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update role-submodule permission flags",
+        params={"id*": int},
+        request=RoleSubModulePermissionSerializer,
+        response=RoleSubModulePermissionSerializer,
+    )
+    def put(self, request):
+        perm_id = request.query_params.get("id")
+        if not perm_id:
+            return error_response(
+                errors={"detail": "Query parameter ?id= is required."}
+            )
+        try:
+            obj = RoleSubModulePermission.objects.get(id=perm_id)
+            serializer = RoleSubModulePermissionSerializer(
+                obj, data=request.data, partial=True
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            CacheHook.bump_version(CacheKeys.PERMISSIONS)
+            return success_response(
+                data=serializer.data, message="Permissions updated."
+            )
+        except RoleSubModulePermission.DoesNotExist:
+            return error_response(
+                errors={"detail": "Permission record not found."}, status_code=404
+            )
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+    @auto_schema(
+        summary="Delete role-submodule permission mapping", params={"id*": int}
+    )
+    def delete(self, request):
+        perm_id = request.query_params.get("id")
+        if not perm_id:
+            return error_response(
+                errors={"detail": "Query parameter ?id= is required."}
+            )
+        deleted, _ = RoleSubModulePermission.objects.filter(id=perm_id).delete()
         CacheHook.bump_version(CacheKeys.PERMISSIONS)
         if not deleted:
             return error_response(
