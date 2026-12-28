@@ -621,10 +621,10 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
         user = getattr(request, "user", None)
 
         # Ensure the logged-in user has completed their StudentProfile (academic details & resume)
-        # if user and user.is_authenticated and not hasattr(user, "student_profile"):
-        #     raise serializers.ValidationError(
-        #         {"detail": "Please complete your Student/Academic profile before applying for an internship."}
-        #     )
+        if user and user.is_authenticated and not hasattr(user, "student_profile"):
+            raise serializers.ValidationError(
+                {"detail": "Please complete your Student/Academic profile before applying for an internship."}
+            )
 
         # Ensure either a predefined program OR a custom domain is provided
         program = attrs.get("program", getattr(self.instance, "program", None))

@@ -526,6 +526,7 @@ class InternshipAttendanceView(APIView):
 
         now = timezone.now()
         updated_records = []
+        affected_registration_ids = set()
 
         for item in items:
             record = records_map[item["attendance_id"]]
@@ -540,11 +541,31 @@ class InternshipAttendanceView(APIView):
             record.marked_by = request.user
             record.marked_at = now
             updated_records.append(record)
+            affected_registration_ids.add(record.registration_id)
 
         InternshipAttendance.objects.bulk_update(
             updated_records,
             ["status", "remarks", "marked_by", "marked_at", "updated_at"],
         )
+
+        # Check each affected registration: if 0 PENDING attendance records remain, mark registration COMPLETED
+        for reg_id in affected_registration_ids:
+            has_pending = InternshipAttendance.objects.filter(
+                registration_id=reg_id,
+                status=InternshipAttendance.AttendanceStatus.PENDING,
+            ).exists()
+
+            if not has_pending:
+                InternshipRegistration.objects.filter(
+                    id=reg_id,
+                    status__in=[
+                        InternshipRegistration.ApplicationStatus.APPROVED,
+                        InternshipRegistration.ApplicationStatus.ONGOING,
+                    ],
+                ).update(
+                    status=InternshipRegistration.ApplicationStatus.COMPLETED,
+                    updated_at=now,
+                )
 
         return success_response(
             data=InternshipAttendanceSerializer(updated_records, many=is_many).data
