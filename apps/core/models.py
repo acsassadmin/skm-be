@@ -1,5 +1,5 @@
 from django.db import models
-
+from django.conf import settings
 
 class Contact(models.Model):
     full_name = models.CharField(max_length=150)
@@ -73,3 +73,18 @@ class Announcement(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class UserActivity(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, 
+        on_delete=models.SET_NULL, 
+        null=True, 
+        db_index=True
+    )
+    action = models.CharField(max_length=100)  # e.g., "LOGIN", "LOGOUT", "POST /invoices/"
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    def __str__(self):
+        return f"{self.user} - {self.action} ({self.timestamp})"

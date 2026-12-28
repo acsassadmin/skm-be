@@ -41,11 +41,11 @@ def resolve_date_range(
     period = (period or "monthly").lower().strip()
 
     if start_date and end_date:
-        s_date = datetime.strptime(start_date, "%Y-%m-%d").date()
-        e_date = datetime.strptime(end_date, "%Y-%m-%d").date()
+        s_date = datetime.strptime(start_date, "%d-%m-%Y").date()
+        e_date = datetime.strptime(end_date, "%d-%m-%Y").date()
         start_dt = timezone.make_aware(datetime.combine(s_date, time.min), tz)
         end_dt = timezone.make_aware(datetime.combine(e_date, time.max), tz)
-        return start_dt, end_dt, f"{s_date.isoformat()} to {e_date.isoformat()}"
+        return start_dt, end_dt, f"{s_date.strftime('%d %m %Y')} to {e_date.strftime('%d %m %Y')}"
 
     if period == "quarterly":
         quarter = (now.month - 1) // 3 + 1

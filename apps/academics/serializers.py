@@ -8,9 +8,7 @@ from rest_framework import serializers
 
 from utils.email_service import send_spoc_welcome_email
 
-
 from .models import *
-
 
 ALLOWED_SCOPE_AREAS = {
     "FINAL_YEAR_PROJECTS",

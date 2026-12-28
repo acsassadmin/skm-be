@@ -14,12 +14,12 @@ urlpatterns = [
     path("returns/", ReturnRequestView.as_view(), name="return-requests"),
     path("refunds/", RefundView.as_view(), name="refunds"),
     path(
-        "reports/sales/",
+        "sales/reports/",
         SalesAnalyticsReportView.as_view(),
         name="sales-analytics-report",
     ),
     path(
-        "reports/sales/export/",
+        "sales/reports/export/",
         SalesReportExportView.as_view(),
         name="sales-report-export",
     ),

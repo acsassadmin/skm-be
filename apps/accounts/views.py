@@ -30,6 +30,7 @@ from utils.responses import error_response, success_response
 
 from .models import *
 from .serializers import *
+from django.contrib.auth.signals import user_logged_in
 
 
 class SendOTPView(APIView):
@@ -177,6 +178,9 @@ class LoginView(APIView):
             )
 
         tokens = serializer.get_tokens()
+        user = serializer.validated_data.get("user") or getattr(serializer, "user", None)
+        if user:
+            user_logged_in.send(sender=user.__class__, request=request, user=user)
         return success_response(
             data=tokens,
             message="Login successful. Authorization granted.",

@@ -12,6 +12,7 @@ class CoreConfig(AppConfig):
     name = "apps.core"
 
     def ready(self):
+        import core.signals
         if "runserver" not in sys.argv:
             return
         try:
@@ -24,3 +25,4 @@ class CoreConfig(AppConfig):
                 "Start Redis with: wsl -u root service redis-server start",
                 exc,
             )
+            
