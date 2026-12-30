@@ -132,6 +132,7 @@ class OTPVerification(models.Model):
         REGISTER = "REGISTER", "Registration"
         LOGIN = "LOGIN", "Login"
         RESET_PASSWORD = "RESET_PASSWORD", "Reset Password"
+        INTERNSHIP = "INTERNSHIP", "Internship Registration"
 
     target = models.CharField(max_length=255, db_index=True)  # Email or Phone
     channel = models.CharField(

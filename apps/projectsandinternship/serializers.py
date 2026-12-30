@@ -4,9 +4,9 @@ from accounts.serializers import UserSerializer
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
-
+from accounts.models import *
 from .models import *
-
+import re
 
 class DepartmentSerializer(serializers.ModelSerializer):
     class Meta:
@@ -513,12 +513,22 @@ class AdminProjectOrderUpdateSerializer(serializers.ModelSerializer):
 
 
 class InternshipProgramSerializer(serializers.ModelSerializer):
+    internship_type_name = serializers.CharField(
+        source="internship_type.name", read_only=True, default=None
+    )
+    internship_type_code = serializers.CharField(
+        source="internship_type.code", read_only=True, default=None
+    )
+
     class Meta:
         model = InternshipProgram
         fields = [
             "id",
             "title",
             "department",
+            "internship_type",
+            "internship_type_name",
+            "internship_type_code",
             "description",
             "default_duration_days",
             "fee",
@@ -528,16 +538,59 @@ class InternshipProgramSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
+class InternshipTypeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = InternshipType
+        fields = [
+            "id",
+            "name",
+            "code",
+            "description",
+            "is_paid_by_student",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
 
+    def validate(self, attrs):
+        name = attrs.get("name", getattr(self.instance, "name", ""))
+        raw_code = attrs.get("code")
+        generated_code = (
+            raw_code.strip().replace("-", "_").upper()[:50]
+            if raw_code
+            else slugify(name).replace("-", "_").upper()[:50]
+        )
+        if not generated_code:
+            raise serializers.ValidationError(
+                {"name": "Unable to generate a valid code from name."}
+            )
+
+        qs = InternshipType.objects.filter(code=generated_code)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(
+                {"code": f"Internship type '{generated_code}' already exists."}
+            )
+
+        attrs["code"] = generated_code
+        return attrs
+AADHAAR_REGEX = r"^[2-9]{1}[0-9]{11}$"
 class InternshipRegistrationSerializer(serializers.ModelSerializer):
-    # Read-only nested/pulled details from User, StudentProfile, and FacultyProfile
     user_details = UserSerializer(source="user", read_only=True)
     program_details = InternshipProgramSerializer(source="program", read_only=True)
-    mentor_name = serializers.CharField(
-        source="assigned_mentor.user.full_name", read_only=True
+    internship_type_details = InternshipTypeSerializer(
+        source="internship_type", read_only=True
     )
-    mentor_department = serializers.CharField(
-        source="assigned_mentor.department", read_only=True
+    mentor_name = serializers.CharField(
+        source="assigned_mentor.name", read_only=True, default=None
+    )
+    mentor_specialization = serializers.CharField(
+        source="assigned_mentor.specialization", read_only=True, default=None
+    )
+    otp_code = serializers.CharField(
+        write_only=True, max_length=6, required=False, allow_blank=True
     )
 
     class Meta:
@@ -550,18 +603,21 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
             "user_details",
             "assigned_mentor",
             "mentor_name",
-            "mentor_department",
+            "mentor_specialization",
             "applicant_type",
-            # Student-specific
+            "internship_type",
+            "internship_type_details",
+            "otp_code",
+            "is_email_otp_verified",
             "current_year",
             "current_semester",
             "noc_document",
-            # Graduate-specific
+            "bonafide_document",
             "employment_status",
             "graduation_document",
-            # Common docs
             "id_proof",
-            # Program & Schedule
+            "aadhaar_number",
+            "aadhaar_document",
             "program",
             "program_details",
             "custom_domain",
@@ -571,7 +627,6 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
             "preferred_start_date",
             "actual_start_date",
             "actual_end_date",
-            # Workflow
             "status",
             "admin_remarks",
             "created_at",
@@ -583,6 +638,7 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
             "application_number",
             "user",
             "assigned_mentor",
+            "is_email_otp_verified",
             "actual_start_date",
             "actual_end_date",
             "status",
@@ -611,6 +667,22 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
     def validate_noc_document(self, file):
         return self._validate_document(file, field_label="NOC Document", max_mb=5)
 
+    def validate_bonafide_document(self, file):
+        return self._validate_document(
+            file, field_label="Bonafide Certificate", max_mb=5
+        )
+
+    def validate_aadhaar_document(self, file):
+        return self._validate_document(file, field_label="Aadhaar Document", max_mb=5)
+
+    def validate_aadhaar_number(self, value):
+        if not value:
+            return ""
+        cleaned = value.strip().replace(" ", "")
+        if not re.match(AADHAAR_REGEX, cleaned):
+            raise serializers.ValidationError("Enter a valid 12-digit Aadhaar number.")
+        return cleaned
+
     def validate_graduation_document(self, file):
         return self._validate_document(
             file, field_label="Graduation Document", max_mb=5
@@ -620,13 +692,15 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         user = getattr(request, "user", None)
 
-        # Ensure the logged-in user has completed their StudentProfile (academic details & resume)
+        # 1. Ensure the logged-in user has completed their StudentProfile
         if user and user.is_authenticated and not hasattr(user, "student_profile"):
             raise serializers.ValidationError(
-                {"detail": "Please complete your Student/Academic profile before applying for an internship."}
+                {
+                    "detail": "Please complete your Student/Academic profile before applying for an internship."
+                }
             )
 
-        # Ensure either a predefined program OR a custom domain is provided
+        # 2. Ensure either a predefined program OR a custom domain is provided
         program = attrs.get("program", getattr(self.instance, "program", None))
         custom_domain = attrs.get(
             "custom_domain", getattr(self.instance, "custom_domain", "")
@@ -638,7 +712,24 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
                 }
             )
 
-        # Conditional validation based on Applicant Type (STUDENT vs GRADUATE)
+        # 3. Resolve dynamic internship_type (from payload or inherited from selected program)
+        internship_type = attrs.get(
+            "internship_type", getattr(self.instance, "internship_type", None)
+        )
+        if not internship_type and program and program.internship_type:
+            internship_type = program.internship_type
+            attrs["internship_type"] = internship_type
+
+        if not internship_type:
+            raise serializers.ValidationError(
+                {"internship_type": "Please select a valid internship type."}
+            )
+        if not internship_type.is_active:
+            raise serializers.ValidationError(
+                {"internship_type": "Selected internship type is currently inactive."}
+            )
+
+        # 4. Conditional validation based on Applicant Type (STUDENT vs GRADUATE)
         applicant_type = attrs.get(
             "applicant_type",
             getattr(
@@ -682,6 +773,54 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
                 )
             if errors:
                 raise serializers.ValidationError(errors)
+
+        # 5. Require Aadhaar (number or uploaded copy)
+        aadhaar_num = attrs.get(
+            "aadhaar_number", getattr(self.instance, "aadhaar_number", "")
+        )
+        aadhaar_doc = attrs.get(
+            "aadhaar_document", getattr(self.instance, "aadhaar_document", None)
+        )
+        if not aadhaar_num and not aadhaar_doc:
+            raise serializers.ValidationError(
+                {
+                    "aadhaar_number": "Please provide your 12-digit Aadhaar number or upload your Aadhaar copy."
+                }
+            )
+
+        # 6. Verify Email OTP on new registration (POST)
+        if self.instance is None:
+            otp_code = attrs.pop("otp_code", "").strip()
+            if not otp_code:
+                raise serializers.ValidationError(
+                    {"otp_code": "Email verification OTP is required."}
+                )
+            if not user or not user.is_authenticated:
+                raise serializers.ValidationError({"detail": "Authentication required."})
+
+            otp_obj = (
+                OTPVerification.objects.filter(
+                    target__iexact=user.email,
+                    channel=OTPVerification.Channel.EMAIL,
+                    purpose=OTPVerification.Purpose.INTERNSHIP,
+                    otp_code=otp_code,
+                    is_used=False,
+                )
+                .order_by("-created_at")
+                .first()
+            )
+            if not otp_obj or not otp_obj.is_valid():
+                raise serializers.ValidationError(
+                    {"otp_code": "Invalid or expired email verification OTP."}
+                )
+
+            OTPVerification.objects.filter(
+                target__iexact=user.email,
+                purpose=OTPVerification.Purpose.INTERNSHIP,
+            ).delete()
+            attrs["is_email_otp_verified"] = True
+        else:
+            attrs.pop("otp_code", None)
 
         return attrs
 
@@ -887,3 +1026,146 @@ class InternshipCertificateSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         base_url = request.build_absolute_uri("/").rstrip("/") if request else ""
         return obj.get_verification_url(base_url=base_url)
+class InternshipDailyReportSerializer(serializers.ModelSerializer):
+    application_number = serializers.CharField(
+        source="registration.application_number", read_only=True
+    )
+    student_name = serializers.CharField(source="user.full_name", read_only=True)
+    student_email = serializers.EmailField(source="user.email", read_only=True)
+    program_title = serializers.SerializerMethodField(read_only=True)
+    mentor_name = serializers.CharField(
+        source="registration.assigned_mentor.name", read_only=True, default=None
+    )
+    reviewed_by_name = serializers.CharField(
+        source="reviewed_by.full_name", read_only=True, default=None
+    )
+
+    class Meta:
+        model = InternshipDailyReport
+        fields = [
+            "id",
+            "registration",
+            "application_number",
+            "user",
+            "student_name",
+            "student_email",
+            "program_title",
+            "mentor_name",
+            "attendance",
+            "day_number",
+            "report_date",
+            "check_in_time",
+            "check_out_time",
+            "total_hours",
+            "daily_target",
+            "work_summary",
+            "issues_or_blockers",
+            "proof_attachment",
+            "review_status",
+            "supervisor_remarks",
+            "supervisor_rating",
+            "reviewed_by",
+            "reviewed_by_name",
+            "reviewed_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "user",
+            "attendance",
+            "total_hours",
+            "review_status",
+            "supervisor_remarks",
+            "supervisor_rating",
+            "reviewed_by",
+            "reviewed_at",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_program_title(self, obj):
+        return (
+            obj.registration.program.title
+            if obj.registration.program
+            else obj.registration.custom_domain
+        )
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        registration = attrs.get(
+            "registration", getattr(self.instance, "registration", None)
+        )
+        report_date = attrs.get(
+            "report_date", getattr(self.instance, "report_date", None)
+        )
+        check_in = attrs.get(
+            "check_in_time", getattr(self.instance, "check_in_time", None)
+        )
+        check_out = attrs.get(
+            "check_out_time", getattr(self.instance, "check_out_time", None)
+        )
+
+        if not registration:
+            raise serializers.ValidationError(
+                {"registration": "Internship registration is required."}
+            )
+
+        # Ensure the intern owns this registration (unless admin)
+        if request and not (
+            request.user.is_superuser or request.user.has_role("ADMIN")
+        ):
+            if registration.user_id != request.user.id:
+                raise serializers.ValidationError(
+                    {"registration": "You can only submit daily reports for your own internship."}
+                )
+
+        if registration.status not in [
+            InternshipRegistration.ApplicationStatus.APPROVED,
+            InternshipRegistration.ApplicationStatus.ONGOING,
+            InternshipRegistration.ApplicationStatus.COMPLETED,
+        ]:
+            raise serializers.ValidationError(
+                {
+                    "registration": "Daily reports can only be logged for approved or ongoing internships."
+                }
+            )
+
+        if check_in and check_out and check_out <= check_in:
+            raise serializers.ValidationError(
+                {"check_out_time": "Check-out time must be later than check-in time."}
+            )
+
+        # Prevent duplicate report for the same registration + date
+        qs = InternshipDailyReport.objects.filter(
+            registration=registration, report_date=report_date
+        )
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError(
+                {
+                    "report_date": f"A daily report for {report_date} already exists. Please update that entry instead."
+                }
+            )
+
+        return attrs
+
+
+class SupervisorDailyReportReviewSerializer(serializers.ModelSerializer):
+    """Used by Supervisor / Assigned Mentor / Admin to sign off on a daily log."""
+
+    class Meta:
+        model = InternshipDailyReport
+        fields = [
+            "review_status",
+            "supervisor_remarks",
+            "supervisor_rating",
+            "check_in_time",
+            "check_out_time",
+        ]
+
+    def validate_supervisor_rating(self, value):
+        if value is not None and not (1 <= value <= 5):
+            raise serializers.ValidationError("Supervisor rating must be between 1 and 5.")
+        return value

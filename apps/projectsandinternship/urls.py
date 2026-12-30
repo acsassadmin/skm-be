@@ -36,4 +36,19 @@ urlpatterns = [
         VerifyInternshipCertificateView.as_view(),
         name="verify-internship-certificate",
     ),
+     path(
+        "internship-reports/",
+        InternshipDailyReportView.as_view(),
+        name="internship-daily-reports",
+    ),
+    path(
+        "internship-reports/export-pdf/",
+        InternshipDailyReportExportPDFView.as_view(),
+        name="internship-daily-reports-pdf",
+    ),
+     path(
+        "internship-types/",
+        InternshipTypeView.as_view(),
+        name="internship-types",
+    ),
 ]

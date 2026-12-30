@@ -21,4 +21,9 @@ urlpatterns = [
         PaymentInvoiceView.as_view(),
         name="payment-invoice",
     ),
+    path(
+        "invoices/",
+        ListPaymentInvoiceView.as_view(),
+        name="list-payment-invoice",
+    ),
 ]

@@ -8,7 +8,10 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
-
+from apps.projectsandinternship.services.intern_report_service import (
+    build_internship_logbook_pdf,
+)
+from django.http import HttpResponse
 from apps.projectsandinternship.services.certificates_service import (
     build_internship_certificate_pdf,
 )
@@ -842,3 +845,421 @@ class VerifyInternshipCertificateView(APIView):
             {"status": "valid", "data": data},
             status=200,
         )
+class InternshipDailyReportView(APIView):
+    """
+    GET    /api/academics/internship-reports/       -> List daily logs (role-scoped, filter by ?registration=, ?date=, ?review_status=)
+    POST   /api/academics/internship-reports/       -> Intern submits daily log (check-in, check-out, target, work summary)
+    PUT    /api/academics/internship-reports/?id=1  -> Intern edits unapproved log OR Supervisor/Admin adds remarks & approves
+    DELETE /api/academics/internship-reports/?id=1  -> Delete draft/unapproved log
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+
+    def _get_scoped_queryset(self, user):
+        qs = InternshipDailyReport.objects.select_related(
+            "registration__program",
+            "registration__assigned_mentor",
+            "user",
+            "attendance",
+            "reviewed_by",
+        ).all()
+
+        if is_admin_user(user):
+            return qs
+        if is_mentor_user(user):
+            mentor_filter = Q(registration__assigned_mentor__email__iexact=user.email) | Q(
+                user=user
+            )
+            if hasattr(user, "mentor_profile"):
+                mentor_filter |= Q(registration__assigned_mentor=user.mentor_profile)
+            return qs.filter(mentor_filter)
+        return qs.filter(user=user)
+
+    @auto_schema(
+        summary="Get internship daily reports (check-in/out, target, supervisor remarks)",
+        params={
+            "id": int,
+            "registration": int,
+            "report_date": str,
+            "review_status": str,
+            "search": str,
+            "page": int,
+        },
+        response=InternshipDailyReportSerializer,
+        many=True,
+    )
+    def get(self, request):
+        qs = self._get_scoped_queryset(request.user)
+
+        report_id = request.query_params.get("id")
+        if report_id:
+            obj = qs.filter(id=report_id).first()
+            if not obj:
+                return error_response(
+                    message="Internship daily report not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=InternshipDailyReportSerializer(
+                    obj, context={"request": request}
+                ).data,
+                message="Internship daily report retrieved successfully.",
+            )
+
+        qs = apply_search_and_filters(
+            qs,
+            request,
+            search_fields=[
+                "registration__application_number",
+                "user__full_name",
+                "daily_target",
+                "work_summary",
+                "supervisor_remarks",
+            ],
+            filter_fields={
+                "registration": "registration_id",
+                "report_date": "report_date",
+                "review_status": "review_status",
+            },
+        )
+
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(qs, request)
+        serializer = InternshipDailyReportSerializer(
+            page, many=True, context={"request": request}
+        )
+        return paginator.get_paginated_response(
+            serializer.data,
+            message="Internship daily reports retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Submit a daily internship log entry",
+        request=InternshipDailyReportSerializer,
+        response=InternshipDailyReportSerializer,
+    )
+    def post(self, request):
+        serializer = InternshipDailyReportSerializer(
+            data=request.data, context={"request": request}
+        )
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(
+                errors=e.detail,
+                message="Daily report validation failed.",
+            )
+
+        reg = serializer.validated_data["registration"]
+        report = serializer.save(user=reg.user)
+        return success_response(
+            data=InternshipDailyReportSerializer(
+                report, context={"request": request}
+            ).data,
+            message="Daily internship report submitted successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update daily report (Intern) or add supervisor remarks & approval (Mentor/Admin)",
+        params={"id*": int},
+        request=InternshipDailyReportSerializer,
+        response=InternshipDailyReportSerializer,
+    )
+    def put(self, request):
+        report_id = request.query_params.get("id")
+        if not report_id:
+            return error_response(
+                errors={"id": "Query parameter ?id= is required."},
+                message="Report ID is required.",
+            )
+
+        qs = self._get_scoped_queryset(request.user)
+        report = qs.filter(id=report_id).first()
+        if not report:
+            return error_response(
+                message="Internship daily report not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        # Supervisor / Mentor / Admin review path
+        if can_mark_attendance(request.user, report.registration) and (
+            request.user.id != report.user_id or is_admin_user(request.user)
+        ):
+            serializer = SupervisorDailyReportReviewSerializer(
+                report, data=request.data, partial=True, context={"request": request}
+            )
+            try:
+                serializer.is_valid(raise_exception=True)
+            except ValidationError as e:
+                return error_response(errors=e.detail, message="Review update failed.")
+
+            updated = serializer.save(
+                reviewed_by=request.user,
+                reviewed_at=timezone.now(),
+            )
+        else:
+            # Intern edit path (locked once approved by supervisor)
+            if report.review_status == InternshipDailyReport.ReviewStatus.APPROVED:
+                return error_response(
+                    message="This daily report has already been approved by your supervisor and cannot be edited.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+            serializer = InternshipDailyReportSerializer(
+                report, data=request.data, partial=True, context={"request": request}
+            )
+            try:
+                serializer.is_valid(raise_exception=True)
+            except ValidationError as e:
+                return error_response(errors=e.detail, message="Update failed.")
+
+            # Reset to SUBMITTED if student revised a report after supervisor feedback
+            updated = serializer.save(
+                review_status=InternshipDailyReport.ReviewStatus.SUBMITTED
+            )
+
+        return success_response(
+            data=InternshipDailyReportSerializer(
+                updated, context={"request": request}
+            ).data,
+            message="Internship daily report updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete an unapproved daily internship report",
+        params={"id*": int},
+    )
+    def delete(self, request):
+        report_id = request.query_params.get("id")
+        if not report_id:
+            return error_response(
+                errors={"id": "Query parameter ?id= is required."},
+                message="Report ID is required.",
+            )
+
+        qs = self._get_scoped_queryset(request.user)
+        report = qs.filter(id=report_id).first()
+        if not report:
+            return error_response(
+                message="Internship daily report not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        if (
+            not is_admin_user(request.user)
+            and report.review_status == InternshipDailyReport.ReviewStatus.APPROVED
+        ):
+            return error_response(
+                message="Approved daily reports cannot be deleted.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        report.delete()
+        return success_response(message="Internship daily report deleted successfully.")
+class InternshipDailyReportExportPDFView(APIView):
+    """
+    GET /api/academics/internship-reports/export-pdf/?registration=4
+    Downloads the printable A4 Landscape Internship Daily Logbook PDF.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @auto_schema(
+        summary="Export printable Internship Daily Logbook PDF for a registration",
+        params={"registration*": int},
+    )
+    def get(self, request):
+        reg_id = request.query_params.get("registration")
+        if not reg_id:
+            return error_response(
+                errors={"registration": "Query parameter ?registration= is required."},
+                message="Registration ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        registration = (
+            InternshipRegistration.objects.select_related(
+                "user",
+                "user__student_profile",
+                "program",
+                "assigned_mentor",
+            )
+            .filter(id=reg_id)
+            .first()
+        )
+        if not registration:
+            return error_response(
+                message="Internship registration not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        is_owner = registration.user_id == request.user.id
+        if not (is_owner or can_mark_attendance(request.user, registration)):
+            return error_response(
+                message="You do not have permission to export this logbook.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        reports = (
+            InternshipDailyReport.objects.select_related("reviewed_by")
+            .filter(registration=registration)
+            .order_by("report_date", "day_number")
+        )
+
+        pdf_buffer = build_internship_logbook_pdf(
+            registration=registration,
+            reports_queryset=reports,
+        )
+        filename = f"Logbook_{registration.application_number}.pdf"
+        response = HttpResponse(pdf_buffer.getvalue(), content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
+class InternshipTypeView(APIView):
+    """
+    GET    /api/academics/internship-types/         -> List active internship types (or ?id= for single)
+    POST   /api/academics/internship-types/         -> Create dynamic internship type (Admin)
+    PUT    /api/academics/internship-types/?id=1    -> Update internship type (Admin)
+    DELETE /api/academics/internship-types/?id=1    -> Delete internship type (Admin)
+    """
+
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+
+    def get_authenticators(self):
+        if getattr(self.request, "method", None) == "GET":
+            return []
+        return super().get_authenticators()
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    @auto_schema(
+        summary="Get all dynamic internship types or a single type by ID",
+        params={"id": int, "search": str, "is_active": bool},
+        response=InternshipTypeSerializer,
+        many=True,
+    )
+    def get(self, request):
+        type_id = request.query_params.get("id")
+        if type_id:
+            obj = InternshipType.objects.filter(id=type_id).first()
+            if not obj:
+                return error_response(
+                    message="Internship type not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=InternshipTypeSerializer(obj).data,
+                message="Internship type retrieved successfully.",
+            )
+
+        qs = InternshipType.objects.all().order_by("name")
+        if not is_admin_user(request.user):
+            qs = qs.filter(is_active=True)
+
+        qs = apply_search_and_filters(
+            qs,
+            request,
+            search_fields=["name", "code", "description"],
+            filter_fields={
+                "is_active": "is_active",
+                "is_paid_by_student": "is_paid_by_student",
+            },
+        )
+        return success_response(
+            data=InternshipTypeSerializer(qs, many=True).data,
+            message="Internship types retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Create a dynamic internship type (Admin)",
+        request=InternshipTypeSerializer,
+        response=InternshipTypeSerializer,
+    )
+    def post(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = InternshipTypeSerializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+        serializer.save()
+        return success_response(
+            data=serializer.data,
+            message="Internship type created successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+    @auto_schema(
+        summary="Update an internship type (Admin)",
+        params={"id*": int},
+        request=InternshipTypeSerializer,
+        response=InternshipTypeSerializer,
+    )
+    def put(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        type_id = request.query_params.get("id")
+        if not type_id:
+            return error_response(
+                errors={"id": "Query parameter ?id= is required."},
+                message="Internship type ID is required.",
+            )
+
+        obj = InternshipType.objects.filter(id=type_id).first()
+        if not obj:
+            return error_response(
+                message="Internship type not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = InternshipTypeSerializer(obj, data=request.data, partial=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except ValidationError as e:
+            return error_response(errors=e.detail, message="Validation failed.")
+
+        serializer.save()
+        return success_response(
+            data=serializer.data,
+            message="Internship type updated successfully.",
+        )
+
+    @auto_schema(
+        summary="Delete an internship type (Admin)",
+        params={"id*": int},
+    )
+    def delete(self, request):
+        if not is_admin_user(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        type_id = request.query_params.get("id")
+        if not type_id:
+            return error_response(
+                errors={"id": "Query parameter ?id= is required."},
+                message="Internship type ID is required.",
+            )
+
+        deleted, _ = InternshipType.objects.filter(id=type_id).delete()
+        if not deleted:
+            return error_response(
+                message="Internship type not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        return success_response(message="Internship type deleted successfully.")

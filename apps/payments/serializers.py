@@ -148,7 +148,8 @@ class InvoiceConfigurationSerializer(serializers.ModelSerializer):
             attrs["company_state_code"] = gstin[:2]
         return attrs
 
-
+AADHAAR_REGEX = r"^[2-9]{1}[0-9]{11}$"
+PAN_REGEX = r"^[A-Z]{5}[0-9]{4}[A-Z]{1}$"
 class InvoiceGenerateSerializer(serializers.Serializer):
     """Validates customer's post-payment 'With GST' or 'Without GST' choice."""
 
@@ -163,34 +164,90 @@ class InvoiceGenerateSerializer(serializers.Serializer):
         max_length=255, required=False, allow_blank=True, default=""
     )
 
+    # Non-GST Buyer Proof Fields (Aadhaar / PAN)
+    buyer_id_type = serializers.ChoiceField(
+        choices=Invoice.BuyerIdProofType.choices,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+    buyer_id_number = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, default=""
+    )
+    buyer_id_document = serializers.FileField(required=False, allow_null=True)
+
     def validate(self, attrs):
         is_gst = attrs.get("is_gst", True)
         hsn_code = attrs.get("hsn_code", "").strip()
         gstin = attrs.get("buyer_gstin", "").strip().upper()
         company = attrs.get("buyer_company_name", "").strip()
+        id_type = attrs.get("buyer_id_type", "").strip().upper()
+        id_number = attrs.get("buyer_id_number", "").strip().upper().replace(" ", "")
+        id_doc = attrs.get("buyer_id_document")
 
-        if is_gst and hsn_code and not re.match(r"^\d{4}(\d{2})?(\d{2})?$", hsn_code):
-            raise serializers.ValidationError(
-                {"hsn_code": "HSN code must be 4, 6, or 8 digits."}
-            )
-
-        if is_gst and gstin:
-            if not re.match(GSTIN_REGEX, gstin):
+        if is_gst:
+            if hsn_code and not re.match(r"^\d{4}(\d{2})?(\d{2})?$", hsn_code):
                 raise serializers.ValidationError(
-                    {"buyer_gstin": "Invalid 15-character Indian GSTIN format."}
+                    {"hsn_code": "HSN code must be 4, 6, or 8 digits."}
                 )
-            if not company:
+
+            if gstin:
+                if not re.match(GSTIN_REGEX, gstin):
+                    raise serializers.ValidationError(
+                        {"buyer_gstin": "Invalid 15-character Indian GSTIN format."}
+                    )
+                if not company:
+                    raise serializers.ValidationError(
+                        {
+                            "buyer_company_name": "Company name is required when providing a GSTIN."
+                        }
+                    )
+
+            attrs["hsn_code"] = hsn_code
+            attrs["buyer_gstin"] = gstin
+            attrs["buyer_company_name"] = company
+            # Clear Non-GST proof fields when generating a GST invoice
+            attrs["buyer_id_type"] = ""
+            attrs["buyer_id_number"] = ""
+            attrs["buyer_id_document"] = None
+        else:
+            if not id_number and not id_doc:
                 raise serializers.ValidationError(
                     {
-                        "buyer_company_name": "Company name is required when providing a GSTIN."
+                        "buyer_id_number": "Please provide an Aadhaar/PAN number or upload a proof document for a Non-GST invoice."
+                    }
+                )
+            if id_number and not id_type:
+                raise serializers.ValidationError(
+                    {
+                        "buyer_id_type": "Please select ID type (AADHAAR, PAN, or OTHER)."
+                    }
+                )
+            if (
+                id_type == "AADHAAR"
+                and id_number
+                and not re.match(AADHAAR_REGEX, id_number)
+            ):
+                raise serializers.ValidationError(
+                    {"buyer_id_number": "Invalid 12-digit Aadhaar number."}
+                )
+            if id_type == "PAN" and id_number and not re.match(PAN_REGEX, id_number):
+                raise serializers.ValidationError(
+                    {
+                        "buyer_id_number": "Invalid 10-character PAN format (e.g., ABCDE1234F)."
                     }
                 )
 
-        # Clear B2B fields if customer selected 'Without GST'
-        attrs["hsn_code"] = hsn_code if is_gst else ""
-        attrs["buyer_gstin"] = gstin if is_gst else ""
-        attrs["buyer_company_name"] = company if is_gst else ""
+            # Clear B2B GST fields
+            attrs["hsn_code"] = ""
+            attrs["buyer_gstin"] = ""
+            attrs["buyer_company_name"] = ""
+            attrs["buyer_id_type"] = id_type
+            attrs["buyer_id_number"] = id_number
+            attrs["buyer_id_document"] = id_doc
+
         return attrs
+        
 
 
 class InvoiceDetailSerializer(serializers.ModelSerializer):
@@ -212,6 +269,9 @@ class InvoiceDetailSerializer(serializers.ModelSerializer):
             "is_gst",
             "buyer_gstin",
             "buyer_company_name",
+            "buyer_id_type",
+            "buyer_id_number",
+            "buyer_id_document",
             "subtotal_amount",
             "cgst_amount",
             "sgst_amount",

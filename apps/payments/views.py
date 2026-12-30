@@ -551,6 +551,9 @@ class PaymentInvoiceView(APIView):
                     is_gst=serializer.validated_data["is_gst"],
                     buyer_gstin=serializer.validated_data["buyer_gstin"],
                     buyer_company_name=serializer.validated_data["buyer_company_name"],
+                    buyer_id_type=serializer.validated_data["buyer_id_type"],
+                    buyer_id_number=serializer.validated_data["buyer_id_number"],
+                    buyer_id_document=serializer.validated_data["buyer_id_document"],
                 )
             except ValidationError as exc:
                 msg = exc.detail[0] if isinstance(exc.detail, list) else str(exc.detail)
@@ -584,3 +587,172 @@ class PaymentInvoiceView(APIView):
             )
 
         return self._build_pdf_response(invoice)
+class ListPaymentInvoiceView(APIView):
+    """
+    GET  /api/payments/invoices/                 -> Paginated list of invoices (admin sees all; customers see their own)
+    GET  /api/payments/invoices/?id=1            -> Invoice JSON details by ID
+    GET  /api/payments/invoices/<order_number>/  -> Re-download locked invoice PDF (or metadata if ?format=json)
+    POST /api/payments/invoices/<order_number>/  -> Customer chooses With/Without GST post-payment & downloads PDF
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    pagination_class = StandardPagination
+
+    def _get_verified_order_and_txn(self, request, order_number):
+        order = (
+            Order.objects.prefetch_related("items")
+            .filter(order_number=order_number)
+            .first()
+        )
+        if not order:
+            return (
+                None,
+                None,
+                error_response(
+                    message="Order not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                ),
+            )
+
+        has_staff_access = (
+            request.user.is_staff
+            or HasModulePermission.for_module("Orders", "is_view")().has_permission(
+                request, self
+            )
+        )
+        if not has_staff_access and order.user != request.user:
+            return (
+                None,
+                None,
+                error_response(
+                    message="You do not have permission to access this invoice.",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                ),
+            )
+
+        verified_txn = (
+            PaymentTransaction.objects.filter(
+                order=order,
+                status=PaymentTransaction.Status.VERIFIED,
+            )
+            .order_by("-verified_at", "-created_at")
+            .first()
+        )
+
+        if not verified_txn and order.payment_status != Order.PaymentStatus.PAID:
+            return (
+                None,
+                None,
+                error_response(
+                    message="Invoice can only be generated after payment is verified.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+            )
+
+        return order, verified_txn, None
+
+    def _build_pdf_response(self, invoice):
+        pdf_buffer = InvoiceService.build_invoice_pdf_buffer(invoice)
+        safe_filename = invoice.invoice_number.replace("/", "_")
+        response = HttpResponse(pdf_buffer.getvalue(), content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="{safe_filename}.pdf"'
+        return response
+
+    @auto_schema(
+        summary="List invoices (paginated) or download invoice PDF/JSON by order_number",
+        params={
+            "id": int,
+            "is_gst": bool,
+            "order_number": str,
+            "search": str,
+            "start_date": str,
+            "end_date": str,
+            "format": str,
+            "page": int,
+            "size": int,
+        },
+        response=InvoiceDetailSerializer,
+        many=True,
+    )
+    def get(self, request, order_number=None):
+        # 1. Single-order download / metadata route: GET /api/payments/invoices/<order_number>/
+        if order_number:
+            order, _, err = self._get_verified_order_and_txn(request, order_number)
+            if err:
+                return err
+
+            invoice = Invoice.objects.filter(order=order).first()
+            if not invoice:
+                return error_response(
+                    message="Invoice not generated yet. Submit your With GST or Without GST preference first.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+
+            if request.query_params.get("format") == "json":
+                return success_response(
+                    data=InvoiceDetailSerializer(
+                        invoice, context={"request": request}
+                    ).data,
+                    message="Invoice details fetched successfully.",
+                    status_code=status.HTTP_200_OK,
+                )
+
+            return self._build_pdf_response(invoice)
+
+        # 2. Collection / ID lookup route: GET /api/payments/invoices/ or ?id=1
+        has_staff_access = (
+            request.user.is_staff
+            or HasModulePermission.for_module("Orders", "is_view")().has_permission(
+                request, self
+            )
+        )
+        base_qs = Invoice.objects.select_related(
+            "order", "transaction"
+        ).prefetch_related("order__items")
+
+        if not has_staff_access:
+            base_qs = base_qs.filter(order__user=request.user)
+
+        invoice_id = request.query_params.get("id")
+        if invoice_id:
+            invoice = base_qs.filter(id=invoice_id).first()
+            if not invoice:
+                return error_response(
+                    message="Invoice not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            if request.query_params.get("format") == "pdf":
+                return self._build_pdf_response(invoice)
+            return success_response(
+                data=InvoiceDetailSerializer(
+                    invoice, context={"request": request}
+                ).data,
+                message="Invoice fetched successfully.",
+                status_code=status.HTTP_200_OK,
+            )
+
+        queryset = apply_search_and_filters(
+            queryset=base_qs,
+            request=request,
+            search_fields=[
+                "invoice_number",
+                "order__order_number",
+                "transaction__transaction_number",
+                "buyer_company_name",
+                "buyer_gstin",
+                "buyer_id_number",
+                "order__user__email",
+            ],
+            filter_fields={
+                "is_gst": "is_gst",
+                "order_number": "order__order_number",
+            },
+        )
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = InvoiceDetailSerializer(
+            page, many=True, context={"request": request}
+        )
+        return paginator.get_paginated_response(serializer.data)

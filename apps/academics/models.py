@@ -134,10 +134,12 @@ class AcademicEvent(models.Model):
         FDP = "FDP", "Faculty Development Program (FDP)"
         GUEST_LECTURE = "GUEST_LECTURE", "Guest Lecture"
         WORKSHOP = "WORKSHOP", "Technical Workshop"
+        HANDS_ON_TRAINING = "HANDS_ON_TRAINING", "Hands-on Training"
 
     class EventMode(models.TextChoices):
         ONLINE = "ONLINE", "Online"
-        OFFLINE = "OFFLINE", "Offline / On-Campus"
+        ON_COLLEGE_CAMPUS = "ON_COLLEGE_CAMPUS", "On College Campus"
+        ON_COMPANY_CAMPUS = "ON_COMPANY_CAMPUS", "On Company Campus"
         HYBRID = "HYBRID", "Hybrid"
 
     class EventStatus(models.TextChoices):
@@ -145,7 +147,7 @@ class AcademicEvent(models.Model):
         UPCOMING = "UPCOMING", "Upcoming (Open for Registration)"
         ONGOING = "ONGOING", "Ongoing"
         COMPLETED = "COMPLETED", "Completed"
-        CANCELLED = "CANCELLED", "Cancelled"
+        WAITING_FOR_APPROVAL = "WAITING_FOR_APPROVAL", "Waiting for Approval"
 
     event_code = models.CharField(max_length=50, unique=True, blank=True)
     title = models.CharField(max_length=191, db_index=True)
@@ -165,9 +167,9 @@ class AcademicEvent(models.Model):
 
     # Schedule & Venue
     mode = models.CharField(
-        max_length=20,
+        max_length=25,
         choices=EventMode.choices,
-        default=EventMode.OFFLINE,
+        default=EventMode.ON_COLLEGE_CAMPUS,
         db_index=True,
     )
     venue_or_meeting_link = models.CharField(max_length=255, blank=True, default="")
@@ -189,9 +191,14 @@ class AcademicEvent(models.Model):
         null=True,
         blank=True,
     )
+    brochure = models.FileField(
+        upload_to="academics/events/brochures/%Y/%m/",
+        null=True,
+        blank=True,
+    )
 
     status = models.CharField(
-        max_length=20,
+        max_length=25,
         choices=EventStatus.choices,
         default=EventStatus.UPCOMING,
         db_index=True,
@@ -363,7 +370,7 @@ class CampusEventRequest(models.Model):
     mode = models.CharField(
         max_length=20,
         choices=AcademicEvent.EventMode.choices,
-        default=AcademicEvent.EventMode.OFFLINE,
+        default=AcademicEvent.EventMode.ON_COLLEGE_CAMPUS,
     )
     remarks = models.TextField(blank=True, default="")
 

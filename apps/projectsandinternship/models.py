@@ -457,7 +457,32 @@ class ProjectOrders(models.Model):
             f"{self.application_code} | "
             f"{self.student.user.full_name} - {self.project.title} ({self.enquiry_status})"
         )
+class InternshipType(models.Model):
+    """Dynamic Internship Type master table (e.g., Paid, Unpaid, Stipend-Based, In-Plant Training, Academic)."""
 
+    name = models.CharField(max_length=100, unique=True)
+    code = models.SlugField(max_length=50, unique=True, blank=True)
+    description = models.TextField(blank=True)
+    is_paid_by_student = models.BooleanField(
+        default=False,
+        help_text="True if student pays a training fee; False if free/stipend-based",
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def save(self, *args, **kwargs):
+        if not self.code and self.name:
+            self.code = slugify(self.name).replace("-", "_").upper()[:50]
+        elif self.code:
+            self.code = self.code.strip().replace("-", "_").upper()[:50]
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
 
 class InternshipProgram(models.Model):
     """Predefined internship tracks/domains offered on the portal."""
@@ -468,6 +493,13 @@ class InternshipProgram(models.Model):
     department = models.CharField(
         max_length=100, blank=True
     )  # e.g., CSE, ECE, Mechanical
+    internship_type = models.ForeignKey(
+        InternshipType,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="programs",
+    )
     description = models.TextField(blank=True)
     default_duration_days = models.PositiveIntegerField(default=30)
     fee = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
@@ -536,11 +568,25 @@ class InternshipRegistration(models.Model):
     applicant_type = models.CharField(
         max_length=15, choices=ApplicantType.choices, default=ApplicantType.STUDENT
     )
+    internship_type = models.ForeignKey(
+        InternshipType,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="registrations",
+    )
+    is_email_otp_verified = models.BooleanField(default=False)
 
     # Current Student-Specific Fields (Null/Blank if Graduate)
     current_year = models.PositiveSmallIntegerField(null=True, blank=True)
     current_semester = models.PositiveSmallIntegerField(null=True, blank=True)
     noc_document = models.FileField(upload_to="internships/noc/", null=True, blank=True)
+    bonafide_document = models.FileField(
+        upload_to="internships/bonafide/",
+        null=True,
+        blank=True,
+        help_text="College Bonafide Certificate (for current students)",
+    )
 
     # Passed-Out / Graduate-Specific Fields (Null/Blank if Student)
     employment_status = models.CharField(
@@ -555,7 +601,12 @@ class InternshipRegistration(models.Model):
 
     # Common Verification Document (College ID for Students, Govt ID for Graduates)
     id_proof = models.FileField(upload_to="internships/id_proofs/")
-
+    aadhaar_number = models.CharField(max_length=12, blank=True)
+    aadhaar_document = models.FileField(
+        upload_to="internships/aadhaar/",
+        null=True,
+        blank=True,
+    )
     # Internship Program & Schedule Preferences
     program = models.ForeignKey(
         InternshipProgram,
@@ -690,6 +741,7 @@ class InternshipAttendance(models.Model):
         HALF_DAY = "HALF_DAY", "Half Day"
         EXCUSED = "EXCUSED", "Excused / Leave"
         HOLIDAY = "HOLIDAY", "Holiday"
+        MEDICAL_ISSUE = "MEDICAL_ISSUE", "Medical Issue"
 
     registration = models.ForeignKey(
         InternshipRegistration,
@@ -835,3 +887,117 @@ class InternshipCertificate(models.Model):
 
     def __str__(self):
         return f"{self.certificate_number} - {self.registration.user.full_name}"
+class InternshipDailyReport(models.Model):
+    """Digital replacement for the manual paper daily internship logbook."""
+
+    class ReviewStatus(models.TextChoices):
+        SUBMITTED = "SUBMITTED", "Submitted / Pending Review"
+        APPROVED = "APPROVED", "Approved by Supervisor"
+        REVISION_REQUIRED = "REVISION_REQUIRED", "Revision Required"
+
+    registration = models.ForeignKey(
+        InternshipRegistration,
+        on_delete=models.CASCADE,
+        related_name="daily_reports",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="internship_daily_reports",
+    )
+    attendance = models.OneToOneField(
+        InternshipAttendance,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="daily_report",
+        help_text="Auto-linked to matching day's attendance record if available",
+    )
+
+    day_number = models.PositiveIntegerField(default=1)
+    report_date = models.DateField(db_index=True)
+
+    # Manual paper logbook columns
+    check_in_time = models.TimeField()
+    check_out_time = models.TimeField(null=True, blank=True)
+    total_hours = models.DecimalField(
+        max_digits=4,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Auto-calculated from check_in_time and check_out_time",
+    )
+
+    daily_target = models.TextField(
+        help_text="Planned target / task assigned for the day"
+    )
+    work_summary = models.TextField(
+        blank=True,
+        help_text="Actual tasks completed, observations, or components tested",
+    )
+    issues_or_blockers = models.TextField(blank=True)
+    proof_attachment = models.FileField(
+        upload_to="internships/daily_reports/%Y/%m/",
+        null=True,
+        blank=True,
+        help_text="Optional photo/circuit/code screenshot for the day's log",
+    )
+
+    # Supervisor / Mentor Sign-off
+    review_status = models.CharField(
+        max_length=20,
+        choices=ReviewStatus.choices,
+        default=ReviewStatus.SUBMITTED,
+        db_index=True,
+    )
+    supervisor_remarks = models.TextField(blank=True)
+    supervisor_rating = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="Optional 1-5 daily performance rating by supervisor",
+    )
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_internship_reports",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["report_date", "day_number"]
+        unique_together = ("registration", "report_date")
+        verbose_name = "Internship Daily Report"
+        verbose_name_plural = "Internship Daily Reports"
+
+    def save(self, *args, **kwargs):
+        # Auto-link matching InternshipAttendance record & day_number if present
+        if self.registration_id and self.report_date:
+            att = InternshipAttendance.objects.filter(
+                registration_id=self.registration_id,
+                date=self.report_date,
+            ).first()
+            if att:
+                self.attendance = att
+                self.day_number = att.day_number
+
+        # Auto-calculate total_hours when both check_in_time and check_out_time exist
+        if self.check_in_time and self.check_out_time:
+            from datetime import datetime
+
+            dt_in = datetime.combine(self.report_date, self.check_in_time)
+            dt_out = datetime.combine(self.report_date, self.check_out_time)
+            if dt_out > dt_in:
+                diff_hours = Decimal(str((dt_out - dt_in).total_seconds() / 3600))
+                self.total_hours = diff_hours.quantize(Decimal("0.01"))
+
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return (
+            f"{self.registration.application_number} | "
+            f"Day {self.day_number} ({self.report_date})"
+        )

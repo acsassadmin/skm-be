@@ -240,6 +240,8 @@ class CollegeMoUSerializer(serializers.ModelSerializer):
 
 
 # FDP and Guest lecture
+ALLOWED_BROCHURE_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".doc", ".docx"}
+MAX_BROCHURE_FILE_SIZE_BYTES = 10 * 1024 * 1024 
 class AcademicEventSerializer(serializers.ModelSerializer):
     college_name = serializers.CharField(
         source="college.name", read_only=True, default=None
@@ -276,6 +278,7 @@ class AcademicEventSerializer(serializers.ModelSerializer):
             "college_name",
             "college_code",
             "banner_image",
+            "brochure",
             "status",
             "is_active",
             "created_by",
@@ -292,6 +295,18 @@ class AcademicEventSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def validate_brochure(self, file_obj):
+        if not file_obj:
+            return file_obj
+        ext = os.path.splitext(file_obj.name)[1].lower()
+        if ext not in ALLOWED_BROCHURE_EXTENSIONS:
+            raise serializers.ValidationError(
+                f"Unsupported file format '{ext}'. Allowed: {', '.join(sorted(ALLOWED_BROCHURE_EXTENSIONS))}."
+            )
+        if file_obj.size > MAX_BROCHURE_FILE_SIZE_BYTES:
+            raise serializers.ValidationError("Brochure size cannot exceed 10 MB.")
+        return file_obj
 
     def get_registered_count(self, obj):
         # Uses annotated count if provided by view queryset, otherwise queries active registrations

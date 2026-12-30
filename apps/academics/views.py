@@ -427,9 +427,9 @@ class AcademicEventView(APIView):
         summary="List or retrieve FDP, Guest Lectures, and Workshops",
         params={
             "id": "Filter by specific event ID",
-            "event_type": "Filter by FDP, GUEST_LECTURE, or WORKSHOP",
-            "mode": "Filter by ONLINE, OFFLINE, or HYBRID",
-            "status": "Filter by DRAFT, UPCOMING, ONGOING, COMPLETED, or CANCELLED",
+            "event_type": "Filter by FDP, GUEST_LECTURE, WORKSHOP, or HANDS_ON_TRAINING",
+            "mode": "Filter by ONLINE, ON_COLLEGE_CAMPUS, ON_COMPANY_CAMPUS, or HYBRID",
+            "status": "Filter by DRAFT, WAITING_FOR_APPROVAL, UPCOMING, ONGOING, or COMPLETED",
             "department": "Filter by department name (partial match)",
             "college": "Filter by host college ID",
             "search": "Search by title, event_code, speaker_name, or department",
@@ -462,7 +462,8 @@ class AcademicEventView(APIView):
         # Public/non-admin users only see active, non-draft events
         if not is_admin:
             qs = qs.filter(is_active=True).exclude(
-                status=AcademicEvent.EventStatus.DRAFT
+                status__in=[AcademicEvent.EventStatus.DRAFT,
+                AcademicEvent.EventStatus.WAITING_FOR_APPROVAL,]
             )
 
         if event_id:
@@ -590,11 +591,11 @@ class AcademicEventView(APIView):
         # Preserve historical data if participants have already registered
         if event.registrations.exists():
             event.is_active = False
-            event.status = AcademicEvent.EventStatus.CANCELLED
+            event.status = AcademicEvent.EventStatus.WAITING_FOR_APPROVAL
             event.save(update_fields=["is_active", "status", "updated_at"])
             CacheHook.bump_version(CacheKeys.ACADEMIC_EVENTS)
             return success_response(
-                message="Event has existing registrations; marked as Cancelled and deactivated."
+                message="Event has existing registrations; marked as Waiting for Approval."
             )
 
         event.delete()

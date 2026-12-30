@@ -112,6 +112,9 @@ class InvoiceService:
         is_gst: bool,
         buyer_gstin: str = "",
         buyer_company_name: str = "",
+        buyer_id_type: str = "",
+        buyer_id_number: str = "",
+        buyer_id_document=None,
     ) -> Invoice:
         existing = Invoice.objects.filter(order=order).first()
         if existing:
@@ -160,6 +163,9 @@ class InvoiceService:
                 is_gst=use_gst,
                 buyer_gstin=buyer_gstin if use_gst else "",
                 buyer_company_name=buyer_company_name if use_gst else "",
+                buyer_id_type="" if use_gst else buyer_id_type,
+                buyer_id_number="" if use_gst else buyer_id_number,
+                buyer_id_document=None if use_gst else buyer_id_document,
                 subtotal_amount=tax_data["subtotal"],
                 cgst_amount=tax_data["cgst"],
                 sgst_amount=tax_data["sgst"],

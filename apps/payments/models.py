@@ -189,6 +189,9 @@ class InvoiceConfiguration(models.Model):
 
 class Invoice(models.Model):
     """Generated after payment verification based on customer's With/Without GST choice."""
+    class BuyerIdProofType(models.TextChoices):
+        AADHAAR = "AADHAAR", "Aadhaar Card"
+        PAN = "PAN", "PAN Card"
 
     order = models.OneToOneField(
         Order,
@@ -206,6 +209,22 @@ class Invoice(models.Model):
     # Optional buyer B2B details (captured post-payment if customer requests GST invoice)
     buyer_gstin = models.CharField(max_length=15, blank=True)
     buyer_company_name = models.CharField(max_length=255, blank=True)
+    buyer_id_type = models.CharField(
+        max_length=20,
+        choices=BuyerIdProofType.choices,
+        blank=True,
+        default="",
+    )
+    buyer_id_number = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+    )
+    buyer_id_document = models.FileField(
+        upload_to="invoices/id_proofs/%Y/%m/",
+        blank=True,
+        null=True,
+    )
 
     # Frozen financial & tax split snapshot
     subtotal_amount = models.DecimalField(
