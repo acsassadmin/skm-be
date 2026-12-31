@@ -26,5 +26,9 @@ urlpatterns = [
     path('journal-publications/', JournalPublicationAPIView.as_view(), name='journal-publications'),
     path('journal-publications/approve/', JournalPublicationApprovalAPIView.as_view(), name='journal-publication-approve'),
     path('journal-publications/restrict-user/', UserPublicationRestrictionAPIView.as_view(), name='journal-publication-restrict-user'),
+    
+    # Tender view
+    path("tenders/", TenderListCreateAPIView.as_view(), name="tender-list-create"),
+    path("tenders/<int:pk>/", TenderDetailAPIView.as_view(), name="tender-detail"),
 
 ]

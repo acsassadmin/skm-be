@@ -148,7 +148,6 @@ class ProductVideo(models.Model):
     )
     title = models.CharField(max_length=150)
     video_url = models.URLField(blank=True)
-    # video_file = models.FileField(upload_to="products/videos/", blank=True, null=True)
     video_file = models.FileField(
         upload_to="products/videos/",
         blank=True,
