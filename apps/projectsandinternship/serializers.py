@@ -334,16 +334,12 @@ class ProjectOrderSerializer(serializers.ModelSerializer):
     catalog_project_code = serializers.CharField(
         source="project.project_code", read_only=True
     )
-    student_name = serializers.CharField(
-        source="student.user.full_name", read_only=True
-    )
-    student_email = serializers.EmailField(source="student.user.email", read_only=True)
-    student_phone = serializers.CharField(source="student.user.phone", read_only=True)
-    college_name = serializers.CharField(source="student.college_name", read_only=True)
-    course = serializers.CharField(source="student.course", read_only=True)
-    year_of_completion = serializers.IntegerField(
-        source="student.year_of_completion", read_only=True
-    )
+    student_name = serializers.SerializerMethodField()
+    student_email = serializers.SerializerMethodField()
+    student_phone = serializers.SerializerMethodField()
+    college_name = serializers.SerializerMethodField()
+    course = serializers.SerializerMethodField()
+    year_of_completion = serializers.SerializerMethodField()
     mentor_name = serializers.CharField(
         source="assigned_mentor.name", read_only=True, default=None
     )
@@ -357,6 +353,7 @@ class ProjectOrderSerializer(serializers.ModelSerializer):
         max_digits=10, decimal_places=2, read_only=True
     )
     is_fully_paid = serializers.BooleanField(read_only=True)
+    payment = serializers.SerializerMethodField()
 
     class Meta:
         model = ProjectOrders
@@ -390,10 +387,100 @@ class ProjectOrderSerializer(serializers.ModelSerializer):
             "progress_status",
             "delivered_at",
             "admin_notes",
+            "payment",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    def _get_payment_order(self, obj):
+        orders = list(obj.payment_orders.all())
+        if not orders:
+            return None
+        return max(orders, key=lambda order: (order.created_at, order.id))
+
+    def _get_buyer_user(self, obj):
+        if obj.student_id:
+            return obj.student.user
+        order = self._get_payment_order(obj)
+        return order.user if order else None
+
+    def get_student_name(self, obj):
+        user = self._get_buyer_user(obj)
+        if not user:
+            return ""
+        return user.full_name or user.email or user.username
+
+    def get_student_email(self, obj):
+        user = self._get_buyer_user(obj)
+        return user.email if user else ""
+
+    def get_student_phone(self, obj):
+        user = self._get_buyer_user(obj)
+        return user.phone if user else ""
+
+    def get_college_name(self, obj):
+        return obj.student.college_name if obj.student_id else ""
+
+    def get_course(self, obj):
+        return obj.student.course if obj.student_id else ""
+
+    def get_year_of_completion(self, obj):
+        return obj.student.year_of_completion if obj.student_id else None
+
+    def get_payment(self, obj):
+        order = self._get_payment_order(obj)
+        if not order:
+            return None
+
+        transactions = list(order.transactions.all())
+        txn = (
+            max(transactions, key=lambda item: (item.created_at, item.id))
+            if transactions
+            else None
+        )
+
+        screenshot_url = ""
+        if txn and txn.payment_screenshot:
+            try:
+                screenshot_url = (
+                    self.context["request"].build_absolute_uri(txn.payment_screenshot.url)
+                    if self.context.get("request")
+                    else txn.payment_screenshot.url
+                )
+            except (KeyError, ValueError):
+                screenshot_url = txn.payment_screenshot.url
+
+        transaction_data = None
+        if txn:
+            transaction_data = {
+                "id": txn.id,
+                "transaction_number": txn.transaction_number,
+                "gateway": txn.gateway,
+                "status": txn.status,
+                "amount": str(txn.amount),
+                "utr_number": txn.utr_number,
+                "payer_upi_or_mobile": txn.payer_upi_or_mobile,
+                "payment_screenshot": screenshot_url,
+                "verified_by_email": (
+                    txn.verified_by.email if txn.verified_by_id else ""
+                ),
+                "verified_at": (
+                    txn.verified_at.isoformat() if txn.verified_at else None
+                ),
+                "admin_remarks": txn.admin_remarks,
+                "created_at": txn.created_at.isoformat() if txn.created_at else None,
+                "updated_at": txn.updated_at.isoformat() if txn.updated_at else None,
+            }
+
+        return {
+            "order_id": order.id,
+            "order_number": order.order_number,
+            "order_status": order.status,
+            "payment_status": order.payment_status,
+            "amount": str(order.total_amount),
+            "transaction": transaction_data,
+        }
 
 
 class StudentProjectOrderCreateSerializer(serializers.ModelSerializer):

@@ -340,6 +340,8 @@ class ProjectOrders(models.Model):
         StudentProfile,
         on_delete=models.CASCADE,
         related_name="project_applications",
+        null=True,
+        blank=True,
     )
 
     # Step 1: Student Application Details
@@ -453,9 +455,14 @@ class ProjectOrders(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
+        buyer = (
+            self.student.user.full_name
+            if self.student_id
+            else "Online Buyer"
+        )
         return (
-            f"{self.application_code} | "
-            f"{self.student.user.full_name} - {self.project.title} ({self.enquiry_status})"
+            f"{self.project_code} | "
+            f"{buyer} - {self.project.title} ({self.enquiry_status})"
         )
 class InternshipType(models.Model):
     """Dynamic Internship Type master table (e.g., Paid, Unpaid, Stipend-Based, In-Plant Training, Academic)."""

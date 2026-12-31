@@ -154,6 +154,20 @@ class Order(models.Model):
         on_delete=models.PROTECT,
         related_name="orders",
     )
+    project = models.ForeignKey(
+        "projectsandinternship.Project",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="orders",
+    )
+    project_application = models.ForeignKey(
+        "projectsandinternship.ProjectOrders",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="payment_orders",
+    )
     coupon = models.ForeignKey(
         "orders.Coupon",
         on_delete=models.SET_NULL,
@@ -228,6 +242,15 @@ class OrderItem(models.Model):
     product = models.ForeignKey(
         Product,
         on_delete=models.PROTECT,
+        related_name="order_items",
+        null=True,
+        blank=True,
+    )
+    project = models.ForeignKey(
+        "projectsandinternship.Project",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="order_items",
     )
     product_name = models.CharField(max_length=200)

@@ -150,6 +150,128 @@ def create_order_from_cart(
 
 
 @transaction.atomic
+def create_order_from_project(user, project, shipping_data: dict | None = None) -> Order:
+    shipping_data = shipping_data or {}
+
+    if not project.is_active:
+        raise ValueError("Project is not active.")
+    if Decimal(project.project_cost or 0) <= Decimal("0.00"):
+        raise ValueError("Project does not have a payable price.")
+
+    from projectsandinternship.models import ProjectOrders
+
+    student = getattr(user, "student_profile", None)
+    active_statuses = [
+        ProjectOrders.EnquiryStatus.PENDING,
+        ProjectOrders.EnquiryStatus.ACCEPTED,
+    ]
+    if student:
+        application = (
+            ProjectOrders.objects.filter(
+                project=project,
+                student=student,
+                enquiry_status__in=active_statuses,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    else:
+        application = (
+            ProjectOrders.objects.filter(
+                project=project,
+                student__isnull=True,
+                payment_orders__user=user,
+                enquiry_status__in=active_statuses,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    if not application:
+        application = ProjectOrders.objects.create(
+            project=project,
+            student=student,
+            message="Project purchased via Buy Now.",
+            total_budget=quantize_money(Decimal(project.project_cost)),
+        )
+
+    default_address = None
+    if hasattr(user, "addresses"):
+        default_address = (
+            user.addresses.filter(is_default=True).first()
+            or user.addresses.first()
+        )
+
+    full_name = (
+        shipping_data.get("shipping_full_name")
+        or getattr(user, "full_name", "")
+        or getattr(user, "email", "")
+        or (default_address.full_name if default_address else "")
+    )
+    phone = (
+        shipping_data.get("shipping_phone")
+        or getattr(user, "phone", "")
+        or (default_address.phone if default_address else "")
+    )
+    address = (
+        shipping_data.get("shipping_address")
+        or (default_address.address_line if default_address else "")
+        or ""
+    )
+    city = (
+        shipping_data.get("shipping_city")
+        or (default_address.city if default_address else "")
+        or ""
+    )
+    state = (
+        shipping_data.get("shipping_state")
+        or (default_address.state if default_address else "")
+        or ""
+    )
+    pincode = (
+        shipping_data.get("shipping_pincode")
+        or (default_address.pincode if default_address else "")
+        or ""
+    )
+
+    order = Order.objects.create(
+        user=user,
+        project=project,
+        project_application=application,
+        is_dealer_order=is_user_dealer(user),
+        shipping_full_name=full_name,
+        shipping_phone=phone,
+        shipping_address=address,
+        shipping_city=city,
+        shipping_state=state,
+        shipping_pincode=pincode,
+        notes=shipping_data.get("notes", "") or "",
+        shipping_amount=Decimal("0.00"),
+    )
+
+    unit_price = quantize_money(Decimal(project.project_cost))
+    gst_rate = Decimal("0.00")
+    amounts = calculate_line_amounts(unit_price, 1, gst_rate)
+
+    OrderItem.objects.create(
+        order=order,
+        product=None,
+        project=project,
+        product_name=project.title,
+        product_sku=project.project_code or f"PROJECT-{project.pk}",
+        hsn_code="",
+        quantity=1,
+        unit_price=unit_price,
+        gst_rate=gst_rate,
+        tax_amount=amounts["tax_amount"],
+        line_subtotal=amounts["line_subtotal"],
+        line_total=amounts["line_total"],
+    )
+
+    recalculate_order_totals(order, shipping_amount=Decimal("0.00"))
+    return order
+
+
+@transaction.atomic
 def add_or_update_order_item(
     order: Order, product: Product, quantity: int
 ) -> OrderItem:
@@ -214,6 +336,12 @@ def add_or_update_order_item(
 @transaction.atomic
 def delete_order_item(order_item: OrderItem) -> None:
     order = order_item.order
+
+    if order_item.product_id is None:
+        order_item.delete()
+        recalculate_order_totals(order)
+        return
+
     product = Product.objects.select_for_update().get(pk=order_item.product_id)
 
     product.stock_quantity += order_item.quantity

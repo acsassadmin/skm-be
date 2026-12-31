@@ -465,6 +465,42 @@ class OrderView(APIView):
         )
 
     def post(self, request):
+        project_id = request.data.get("project_id") or request.data.get("project")
+        if project_id not in (None, ""):
+            from projectsandinternship.models import Project
+
+            try:
+                project = Project.objects.filter(pk=int(project_id)).first()
+            except (TypeError, ValueError):
+                project = None
+
+            if not project:
+                return error_response(
+                    errors={"project_id": ["Project not found."]},
+                    message="Project not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+
+            try:
+                order = create_order_from_project(
+                    user=request.user,
+                    project=project,
+                    shipping_data=request.data,
+                )
+            except (ValueError, KeyError) as exc:
+                return error_response(
+                    errors={"detail": str(exc)},
+                    message=str(exc),
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+
+            serializer = OrderSerializer(order, context={"request": request})
+            return success_response(
+                data=serializer.data,
+                message="Project order created successfully",
+                status_code=status.HTTP_201_CREATED,
+            )
+
         cart = get_object_or_404(Cart, user=request.user)
         shipping_amount = Decimal(str(request.data.get("shipping_amount", "0.00")))
 
@@ -645,6 +681,12 @@ class OrderItemView(APIView):
             )
 
         item = get_object_or_404(self._base_queryset(request), pk=item_id)
+        if item.product_id is None:
+            return error_response(
+                errors={"detail": ["Project order items cannot be updated here."]},
+                message="Project order items cannot be updated here.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
         quantity = int(request.data.get("quantity", item.quantity))
 
         try:

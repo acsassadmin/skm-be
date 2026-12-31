@@ -945,19 +945,28 @@ class ProjectOrderView(APIView):
         many=True,
     )
     def get(self, request):
-        queryset = ProjectOrders.objects.select_related(
-            "project", "student__user", "assigned_mentor", "reviewed_by"
-        ).all()
+        queryset = (
+            ProjectOrders.objects.select_related(
+                "project", "student__user", "assigned_mentor", "reviewed_by"
+            )
+            .prefetch_related(
+                "payment_orders__user",
+                "payment_orders__transactions__verified_by",
+            )
+            .all()
+        )
 
-        # Non-admin users can only view their own project orders
+        # Non-admin users can only view their own project orders or Buy Now purchases
         if not is_admin_user(request.user):
             student = getattr(request.user, "student_profile", None)
-            if not student:
-                return error_response(
-                    message="Student profile not found.",
-                    status_code=status.HTTP_404_NOT_FOUND,
-                )
-            queryset = queryset.filter(student=student)
+            if student:
+                queryset = queryset.filter(
+                    Q(student=student) | Q(payment_orders__user=request.user)
+                ).distinct()
+            else:
+                queryset = queryset.filter(
+                    payment_orders__user=request.user
+                ).distinct()
 
         order_id = request.query_params.get("id")
         if order_id:
@@ -968,7 +977,9 @@ class ProjectOrderView(APIView):
                     status_code=status.HTTP_404_NOT_FOUND,
                 )
             return success_response(
-                data=ProjectOrderSerializer(order).data,
+                data=ProjectOrderSerializer(
+                    order, context={"request": request}
+                ).data,
                 message="Project order retrieved successfully.",
             )
 
@@ -995,9 +1006,17 @@ class ProjectOrderView(APIView):
                 | Q(project__title__icontains=search)
                 | Q(student__user__full_name__icontains=search)
                 | Q(student__user__email__icontains=search)
-            )
+                | Q(payment_orders__order_number__icontains=search)
+                | Q(payment_orders__user__full_name__icontains=search)
+                | Q(payment_orders__user__email__icontains=search)
+                | Q(
+                    payment_orders__transactions__utr_number__icontains=search
+                )
+            ).distinct()
 
-        serializer = ProjectOrderSerializer(queryset, many=True)
+        serializer = ProjectOrderSerializer(
+            queryset, many=True, context={"request": request}
+        )
         return success_response(
             data=serializer.data,
             message="Project orders retrieved successfully.",
@@ -1022,7 +1041,7 @@ class ProjectOrderView(APIView):
 
         order = serializer.save()
         return success_response(
-            data=ProjectOrderSerializer(order).data,
+            data=ProjectOrderSerializer(order, context={"request": request}).data,
             message="Project enquiry submitted successfully.",
             status_code=status.HTTP_201_CREATED,
         )
@@ -1067,7 +1086,9 @@ class ProjectOrderView(APIView):
 
         updated_order = serializer.save()
         return success_response(
-            data=ProjectOrderSerializer(updated_order).data,
+            data=ProjectOrderSerializer(
+                updated_order, context={"request": request}
+            ).data,
             message="Project order updated successfully.",
         )
 

@@ -165,4 +165,18 @@ class PaymentService:
 
         txn.save()
         order.save(update_fields=["payment_status", "status", "updated_at"])
+
+        application = order.project_application
+        if approve and application:
+            order_amount = order.total_amount or 0
+            total_budget = application.total_budget or 0
+            if total_budget <= 0:
+                total_budget = order_amount
+                application.total_budget = total_budget
+            paid = max(application.amount_paid or 0, order_amount)
+            application.amount_paid = min(paid, total_budget)
+            application.save(
+                update_fields=["total_budget", "amount_paid", "updated_at"]
+            )
+
         return txn
