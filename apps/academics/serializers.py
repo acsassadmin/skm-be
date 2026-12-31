@@ -602,4 +602,26 @@ class UserPublicationRestrictionSerializer(serializers.ModelSerializer):
         model = UserPublicationRestriction
         fields = ["id", "user", "user_email", "is_restricted", "reason", "updated_at"]
         read_only_fields = ["updated_at"]
+        
+class TenderSerializer(serializers.ModelSerializer):
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+
+    class Meta:
+        model = Tender
+        fields = [
+            "id",
+            "tender_number",
+            "title",
+            "issuing_authority",
+            "estimated_value",
+            "submission_deadline",
+            "status",
+            "status_display",
+            "document",
+            "description",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
 

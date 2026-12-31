@@ -1403,3 +1403,124 @@ class UserPublicationRestrictionAPIView(APIView):
             status_code=status.HTTP_200_OK,
         )
 
+class TenderListCreateAPIView(APIView):
+    """Endpoint to view showcase tenders (public) and upload new tenders (admin)."""
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAdminUser()]
+
+    def get(self, request, *args, **kwargs):
+        queryset = Tender.objects.all()
+
+        is_active = request.query_params.get("is_active")
+        if is_active is not None:
+            queryset = queryset.filter(is_active=is_active.lower() == "true")
+
+        tender_status = request.query_params.get("status")
+        if tender_status:
+            queryset = queryset.filter(status=tender_status)
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                Q(tender_number__icontains=search)
+                | Q(title__icontains=search)
+                | Q(issuing_authority__icontains=search)
+            )
+
+        serializer = TenderSerializer(queryset, many=True, context={"request": request})
+        return success_response(
+            data=serializer.data,
+            message="Tenders retrieved successfully.",
+            status_code=status.HTTP_200_OK,
+        )
+
+    def post(self, request, *args, **kwargs):
+        serializer = TenderSerializer(data=request.data, context={"request": request})
+        if not serializer.is_valid():
+            return error_response(
+                message="Validation failed.",
+                errors=serializer.errors,
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer.save()
+        return success_response(
+            data=serializer.data,
+            message="Tender uploaded successfully.",
+            status_code=status.HTTP_201_CREATED,
+        )
+
+
+class TenderDetailAPIView(APIView):
+    """Endpoint to retrieve, update, or delete a specific showcase tender."""
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAdminUser()]
+
+    def get_object(self, pk):
+        try:
+            return Tender.objects.get(pk=pk)
+        except Tender.DoesNotExist:
+            return None
+
+    def get(self, request, pk, *args, **kwargs):
+        tender = self.get_object(pk)
+        if not tender:
+            return error_response(
+                message="Tender not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = TenderSerializer(tender, context={"request": request})
+        return success_response(
+            data=serializer.data,
+            message="Tender details retrieved successfully.",
+            status_code=status.HTTP_200_OK,
+        )
+
+    def put(self, request, pk, *args, **kwargs):
+        tender = self.get_object(pk)
+        if not tender:
+            return error_response(
+                message="Tender not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        serializer = TenderSerializer(
+            tender, data=request.data, partial=True, context={"request": request}
+        )
+        if not serializer.is_valid():
+            return error_response(
+                message="Validation failed.",
+                errors=serializer.errors,
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer.save()
+        return success_response(
+            data=serializer.data,
+            message="Tender updated successfully.",
+            status_code=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, pk, *args, **kwargs):
+        tender = self.get_object(pk)
+        if not tender:
+            return error_response(
+                message="Tender not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        tender.delete()
+        return success_response(
+            data=None,
+            message="Tender deleted successfully.",
+            status_code=status.HTTP_200_OK,
+        )
