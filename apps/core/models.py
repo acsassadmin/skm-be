@@ -1,5 +1,8 @@
 from django.db import models
 from django.conf import settings
+from django.utils import timezone
+from datetime import timedelta
+
 
 class Contact(models.Model):
     full_name = models.CharField(max_length=150)
@@ -60,6 +63,18 @@ class Enquiry(models.Model):
     def __str__(self):
         return f"{self.subject} - {self.full_name}"
 
+class AnnouncementQuerySet(models.QuerySet):
+    def sync_expired_landing_pages(self):
+        cutoff = timezone.now() - timedelta(hours=24)
+        self.filter(
+            show_landing_page=True,
+            landing_page_activated_at__lte=cutoff,
+        ).update(show_landing_page=False, landing_page_activated_at=None)
+
+    def active_on_landing_page(self):
+        self.sync_expired_landing_pages()
+        return self.filter(show_landing_page=True)
+
 
 class Announcement(models.Model):
     subject = models.CharField(max_length=255)
@@ -69,8 +84,32 @@ class Announcement(models.Model):
     badge_text = models.CharField(max_length=100, default="Announcement")
     action_url = models.URLField(blank=True, null=True)
     action_text = models.CharField(max_length=100, default="Learn More")
+    show_landing_page = models.BooleanField(default=False)
+    landing_page_activated_at = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    objects = AnnouncementQuerySet.as_manager()
+    
+    def save(self, *args, **kwargs):
+        if self.show_landing_page:
+            # Set activation timestamp only when first enabled (or if missing)
+            if not self.landing_page_activated_at:
+                self.landing_page_activated_at = timezone.now()
+            # If re-saved after 24 hours have already passed, deactivate it
+            elif timezone.now() - self.landing_page_activated_at >= timedelta(hours=24):
+                self.show_landing_page = False
+                self.landing_page_activated_at = None
+        else:
+            self.landing_page_activated_at = None
+
+        super().save(*args, **kwargs)
+
+    @property
+    def is_landing_page_active(self) -> bool:
+        if not self.show_landing_page or not self.landing_page_activated_at:
+            return False
+        return (timezone.now() - self.landing_page_activated_at) < timedelta(hours=24)
+    
     def __str__(self):
         return self.title
 

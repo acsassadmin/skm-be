@@ -43,6 +43,7 @@ class JWTMiddleware(MiddlewareMixin):
             "/api/student-works/verify-certificate/",
             "/api/academics/verify-event-certificate/",
             "/api/student-works/intern-reg/",
+            "/api/core/announcement/"
         )
         
         if request.path in exempt_paths or request.path.startswith(exempt_prefixes):
