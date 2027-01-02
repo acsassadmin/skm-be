@@ -217,8 +217,18 @@ class InternshipRegistrationView(APIView):
     DELETE /api/academics/intern-reg/?id=1  -> Cancel/Withdraw application (if PENDING)
     """
 
-    permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
+    
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+        return [IsAuthenticated()]
+
+    def get_authenticators(self):
+        if self.request.method == "GET":
+            return []
+        return super().get_authenticators()
+
 
     def _get_scoped_queryset(self, user):
         base_qs = InternshipRegistration.objects.select_related(
@@ -227,6 +237,9 @@ class InternshipRegistrationView(APIView):
             "assigned_mentor",
             "program",
         )
+        if not user or not user.is_authenticated:
+            return base_qs
+
         if user.is_superuser or user.has_role("ADMIN"):
             return base_qs
 
@@ -241,7 +254,14 @@ class InternshipRegistrationView(APIView):
 
     @auto_schema(
         summary="Get internship registrations (role-scoped) or a single registration by ID",
-        params={"id": int},
+         params={
+            "id": int,
+            "status": str,
+            "applicant_type": str,
+            "mode": str,
+            "program": int,
+            "search": str,
+        },
         response=InternshipRegistrationSerializer,
         many=True,
     )
@@ -263,6 +283,11 @@ class InternshipRegistrationView(APIView):
                 data=serializer.data,
                 message="Internship registration retrieved successfully.",
             )
+        
+        status_param = request.query_params.get("status", "").strip()
+        if status_param:
+            statuses = [s.strip().upper() for s in status_param.split(",") if s.strip()]
+            qs = qs.filter(status__in=statuses)
 
         qs = apply_search_and_filters(
             qs,
