@@ -30,5 +30,20 @@ urlpatterns = [
     # Tender view
     path("tenders/", TenderListCreateAPIView.as_view(), name="tender-list-create"),
     path("tenders/<int:pk>/", TenderDetailAPIView.as_view(), name="tender-detail"),
+    path(
+        "event-certificates/",
+        AcademicEventCertificateView.as_view(),
+        name="academic-event-certificates",
+    ),
+    path(
+        "verify-event-certificate/<uuid:token>/",
+        VerifyAcademicEventCertificateView.as_view(),
+        name="verify-academic-event-certificate",
+    ),
+    path(
+        "event-certificates/bulk-issue/",
+        BulkIssueAcademicEventCertificateView.as_view(),
+        name="academic-event-certificates-bulk-issue",
+    ),
 
 ]

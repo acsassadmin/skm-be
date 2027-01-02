@@ -14,7 +14,10 @@ from utils.filters import *
 from utils.pagination import StandardPagination
 from utils.permissions import HasModulePermission
 from utils.responses import error_response, success_response
-
+from django.shortcuts import render
+from apps.academics.services.event_certificate_service import (
+    build_academic_event_certificate_pdf,
+)
 from .models import *
 from .serializers import *
 
@@ -446,8 +449,7 @@ class AcademicEventView(APIView):
         event_id = request.query_params.get("id")
         is_admin = _is_academic_admin(request.user)
         fund_type = request.query_params.get("fund_type")
-        if fund_type:
-            qs = qs.filter(fund_type=fund_type.upper().strip())
+        
         qs = (
             AcademicEvent.objects.select_related("college", "created_by")
             .annotate(
@@ -490,6 +492,8 @@ class AcademicEventView(APIView):
 
         if event_type:
             qs = qs.filter(event_type=event_type.upper())
+        if fund_type:
+            qs = qs.filter(fund_type=fund_type.upper().strip())
         if mode:
             qs = qs.filter(mode=mode.upper())
         if event_status:
@@ -1527,4 +1531,328 @@ class TenderDetailAPIView(APIView):
             data=None,
             message="Tender deleted successfully.",
             status_code=status.HTTP_200_OK,
+        )
+class AcademicEventCertificateView(APIView):
+    """
+    GET  /api/academics/event-certificates/ -> List certificates (Admin: all, SPOC: college, User: own)
+    POST /api/academics/event-certificates/ -> Issue or regenerate certificate for a registration (Admin)
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
+
+    @auto_schema(
+        summary="Get FDP / Guest Lecture certificates",
+        params={
+            "id": int,
+            "event": int,
+            "registration": int,
+            "certificate_number": str,
+            "search": str,
+        },
+        response=AcademicEventCertificateSerializer,
+        many=True,
+    )
+    def get(self, request):
+        user = request.user
+        qs = AcademicEventCertificate.objects.select_related(
+            "registration", "registration__user", "event", "user"
+        ).all()
+
+        if not _is_academic_admin(user):
+            managed_colleges = list(
+                user.managed_colleges.filter(is_active=True).values_list("name", flat=True)
+            )
+            scope_q = Q(user=user) | Q(registration__participant_email__iexact=user.email)
+            for c_name in managed_colleges:
+                scope_q |= Q(registration__college_name__iexact=c_name)
+            qs = qs.filter(scope_q, is_revoked=False)
+
+        cert_id = request.query_params.get("id")
+        if cert_id:
+            cert = qs.filter(id=cert_id).first()
+            if not cert:
+                return error_response(
+                    message="Certificate not found.", status_code=status.HTTP_404_NOT_FOUND
+                )
+            return success_response(
+                data=AcademicEventCertificateSerializer(
+                    cert, context={"request": request}
+                ).data
+            )
+
+        if request.query_params.get("event"):
+            qs = qs.filter(event_id=request.query_params["event"])
+        if request.query_params.get("registration"):
+            qs = qs.filter(registration_id=request.query_params["registration"])
+        if request.query_params.get("certificate_number"):
+            qs = qs.filter(
+                certificate_number__iexact=request.query_params["certificate_number"].strip()
+            )
+        if request.query_params.get("search"):
+            q = request.query_params["search"].strip()
+            qs = qs.filter(
+                Q(certificate_number__icontains=q)
+                | Q(registration__participant_name__icontains=q)
+                | Q(registration__participant_email__icontains=q)
+                | Q(registration__college_name__icontains=q)
+                | Q(event__title__icontains=q)
+            )
+
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(qs, request)
+        serializer = AcademicEventCertificateSerializer(
+            page, many=True, context={"request": request}
+        )
+        return paginator.get_paginated_response(
+            serializer.data, message="Event certificates retrieved successfully."
+        )
+
+    @auto_schema(
+        summary="Issue or regenerate an FDP / Guest Lecture certificate with QR (Admin)",
+        request=AcademicEventCertificateSerializer,
+        response=AcademicEventCertificateSerializer,
+    )
+    def post(self, request):
+        if not _is_academic_admin(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        reg_id = request.data.get("registration")
+        if not reg_id:
+            return error_response(
+                errors={"registration": "Registration ID is required."},
+                message="Validation failed.",
+            )
+
+        registration = (
+            AcademicEventRegistration.objects.select_related("event", "user")
+            .filter(id=reg_id)
+            .first()
+        )
+        if not registration:
+            return error_response(
+                message="Event registration not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        if (
+            registration.status
+            == AcademicEventRegistration.RegistrationStatus.CANCELLED
+        ):
+            return error_response(
+                message="Cannot issue a certificate for a cancelled registration.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        existing_cert = AcademicEventCertificate.objects.filter(
+            registration=registration
+        ).first()
+
+        serializer = AcademicEventCertificateSerializer(
+            instance=existing_cert,
+            data=request.data,
+            partial=True,
+            context={"request": request},
+        )
+        if not serializer.is_valid():
+            return error_response(
+                errors=serializer.errors, message="Validation failed."
+            )
+
+        created = existing_cert is None
+        cert = serializer.save(
+            registration=registration,
+            event=registration.event,
+            user=registration.user,
+            issued_by=request.user if created else existing_cert.issued_by,
+        )
+
+        base_url = request.build_absolute_uri("/").rstrip("/")
+        build_academic_event_certificate_pdf(cert, base_url=base_url)
+
+        return success_response(
+            data=AcademicEventCertificateSerializer(
+                cert, context={"request": request}
+            ).data,
+            message="Event certificate generated successfully.",
+            status_code=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+
+class BulkIssueAcademicEventCertificateView(APIView):
+    """
+    POST /api/academics/event-certificates/bulk-issue/
+    Body options:
+      1) { "event": 1, "remarks": "Successfully completed 5-day FDP" }
+         -> Issues/regenerates certificates for ALL active (REGISTERED) participants of Event #1.
+      2) { "event": 1, "registration_ids": [2, 5, 8], "remarks": "..." }
+         -> Issues/regenerates certificates only for the selected registration IDs in Event #1.
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser, FormParser]
+
+    @auto_schema(
+        summary="Bulk issue QR-verifiable certificates for an Academic Event (Admin)",
+    )
+    def post(self, request):
+        if not _is_academic_admin(request.user):
+            return error_response(
+                message="Admin privileges required.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        event_id = request.data.get("event")
+        if not event_id:
+            return error_response(
+                errors={"event": "Event ID is required."},
+                message="Validation failed.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        event = AcademicEvent.objects.filter(id=event_id).first()
+        if not event:
+            return error_response(
+                message="Academic event not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        registrations = AcademicEventRegistration.objects.filter(
+            event=event,
+            status=AcademicEventRegistration.RegistrationStatus.REGISTERED,
+        ).select_related("user")
+
+        # Optional: filter to specific registration IDs if passed by frontend checkboxes
+        registration_ids = request.data.get("registration_ids")
+        if registration_ids:
+            if not isinstance(registration_ids, list):
+                return error_response(
+                    errors={"registration_ids": "Must be a list of registration IDs."},
+                    message="Validation failed.",
+                )
+            registrations = registrations.filter(id__in=registration_ids)
+
+        if not registrations.exists():
+            return error_response(
+                message="No active registrations found to issue certificates.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        remarks = str(request.data.get("remarks", "")).strip()
+        base_url = request.build_absolute_uri("/").rstrip("/")
+
+        newly_issued = 0
+        regenerated = 0
+        certificates = []
+
+        for reg in registrations:
+            defaults = {
+                "event": event,
+                "user": reg.user,
+                "issued_by": request.user,
+                "remarks": remarks,
+            }
+            cert, created = AcademicEventCertificate.objects.get_or_create(
+                registration=reg,
+                defaults=defaults,
+            )
+            if not created and remarks:
+                cert.remarks = remarks
+                cert.save(update_fields=["remarks", "updated_at"])
+
+            build_academic_event_certificate_pdf(cert, base_url=base_url)
+
+            if created:
+                newly_issued += 1
+            else:
+                regenerated += 1
+            certificates.append(cert)
+
+        return success_response(
+            data={
+                "event_id": event.id,
+                "event_code": event.event_code,
+                "event_title": event.title,
+                "newly_issued": newly_issued,
+                "regenerated": regenerated,
+                "total_processed": len(certificates),
+                "certificates": AcademicEventCertificateSerializer(
+                    certificates, many=True, context={"request": request}
+                ).data,
+            },
+            message=f"Bulk issuance complete: {newly_issued} newly issued, {regenerated} regenerated.",
+            status_code=status.HTTP_200_OK,
+        )
+
+class VerifyAcademicEventCertificateView(APIView):
+    """Public QR verification endpoint (renders HTML card on mobile/browser, or JSON for API clients)."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def _wants_json(self, request):
+        accept = request.headers.get("Accept", "")
+        return request.query_params.get("format") == "json" or (
+            "application/json" in accept and "text/html" not in accept
+        )
+
+    def get(self, request, token):
+        cert = (
+            AcademicEventCertificate.objects.select_related(
+                "registration", "registration__user", "event", "user"
+            )
+            .filter(verification_token=token)
+            .first()
+        )
+
+        if not cert:
+            if self._wants_json(request):
+                return error_response(
+                    message="Invalid certificate QR code.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return render(
+                request,
+                "academics/verify_certificate.html",
+                {"status": "invalid"},
+                status=404,
+            )
+
+        if cert.is_revoked:
+            if self._wants_json(request):
+                return error_response(
+                    message="This certificate has been revoked.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+            return render(
+                request,
+                "academics/verify_certificate.html",
+                {
+                    "status": "revoked",
+                    "certificate_number": cert.certificate_number,
+                    "student_name": cert.registration.participant_name,
+                },
+                status=400,
+            )
+
+        data = AcademicEventCertificateSerializer(
+            cert, context={"request": request}
+        ).data
+        data["is_valid"] = True
+
+        if self._wants_json(request):
+            return success_response(
+                data=data,
+                message="Event certificate verified successfully.",
+            )
+
+        return render(
+            request,
+            "verify_certificate.html",
+            {"status": "valid", "data": data},
+            status=200,
         )

@@ -40,7 +40,8 @@ class JWTMiddleware(MiddlewareMixin):
         ]
 
         exempt_prefixes = (
-            "/api/student-works/verify-certificate/", 
+            "/api/student-works/verify-certificate/",
+            "/api/academics/verify-event-certificate/",
             "/api/student-works/intern-reg/",
         )
         

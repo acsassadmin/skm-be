@@ -1,9 +1,13 @@
 import datetime
-
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-
+import io
+import uuid
+import qrcode
+from django.core.files.base import ContentFile
+from django.urls import reverse
+from django.utils import timezone
 
 class College(models.Model):
     college_code = models.CharField(max_length=50, unique=True, blank=True)
@@ -335,6 +339,105 @@ class AcademicEventRegistration(models.Model):
 
     def __str__(self):
         return f"{self.registration_code} - {self.participant_name} ({self.event.event_code})"
+
+
+PREFIX_MAP = {
+    "FDP": "FDP",
+    "GUEST_LECTURE": "GL",
+    "WORKSHOP": "WS",
+    "HANDS_ON_TRAINING": "TRN",
+}
+class AcademicEventCertificate(models.Model):
+    """QR-code verifiable completion/participation certificate for FDP, Guest Lectures, and Workshops."""
+
+    registration = models.OneToOneField(
+        AcademicEventRegistration,
+        on_delete=models.CASCADE,
+        related_name="certificate",
+    )
+    event = models.ForeignKey(
+        AcademicEvent,
+        on_delete=models.CASCADE,
+        related_name="certificates",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="academic_event_certificates",
+    )
+
+    certificate_number = models.CharField(
+        max_length=40, unique=True, db_index=True, blank=True
+    )
+    verification_token = models.UUIDField(
+        default=uuid.uuid4, unique=True, editable=False, db_index=True
+    )
+    issued_date = models.DateField(default=timezone.localdate)
+    issued_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="issued_academic_event_certificates",
+    )
+
+    qr_code = models.ImageField(
+        upload_to="academics/certificates/qr/", blank=True, null=True
+    )
+    certificate_pdf = models.FileField(
+        upload_to="academics/certificates/pdfs/", blank=True, null=True
+    )
+    is_revoked = models.BooleanField(default=False)
+    remarks = models.CharField(max_length=255, blank=True, default="")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "academics_event_certificate"
+        ordering = ["-issued_date", "-created_at"]
+
+    def get_verification_url(self, base_url="http://127.0.0.1:8001"):
+        path = reverse(
+            "verify-academic-event-certificate",
+            kwargs={"token": self.verification_token},
+        )
+        return f"{base_url.rstrip('/')}{path}"
+
+    def generate_qr_image(self, base_url="http://127.0.0.1:8001"):
+        qr = qrcode.QRCode(
+            version=1,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=8,
+            border=2,
+        )
+        qr.add_data(self.get_verification_url(base_url=base_url))
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="black", back_color="white")
+
+        buffer = io.BytesIO()
+        img.save(buffer, format="PNG")
+        filename = f"qr_{self.certificate_number}.png"
+        self.qr_code.save(filename, ContentFile(buffer.getvalue()), save=False)
+
+    def save(self, *args, **kwargs):
+        if self.registration_id:
+            if not self.event_id:
+                self.event = self.registration.event
+            if not self.user_id and self.registration.user_id:
+                self.user = self.registration.user
+
+        if not self.certificate_number:
+            year = timezone.now().year
+            prefix =  PREFIX_MAP.get(self.event.event_type, "EVT") if self.event_id else "EVT"
+            short_uid = uuid.uuid4().hex[:6].upper()
+            self.certificate_number = f"CERT-{prefix}-{year}-{short_uid}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.certificate_number} - {self.registration.participant_name}"
 
 
 class CampusEventRequest(models.Model):

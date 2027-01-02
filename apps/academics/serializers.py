@@ -631,3 +631,100 @@ class TenderSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
+class AcademicEventCertificateSerializer(serializers.ModelSerializer):
+    participant_name = serializers.CharField(
+        source="registration.participant_name", read_only=True
+    )
+    participant_email = serializers.EmailField(
+        source="registration.participant_email", read_only=True
+    )
+    participant_type = serializers.CharField(
+        source="registration.participant_type", read_only=True
+    )
+    college_name = serializers.CharField(
+        source="registration.college_name", read_only=True
+    )
+    department = serializers.CharField(
+        source="registration.department", read_only=True
+    )
+    designation_or_roll_no = serializers.CharField(
+        source="registration.designation_or_roll_no", read_only=True
+    )
+    university_roll_no = serializers.CharField(
+        source="registration.university_roll_no", read_only=True, default=""
+    )
+    registration_code = serializers.CharField(
+        source="registration.registration_code", read_only=True
+    )
+    participant_photo = serializers.SerializerMethodField()
+    event_code = serializers.CharField(source="event.event_code", read_only=True)
+    event_title = serializers.CharField(source="event.title", read_only=True)
+    event_type = serializers.CharField(source="event.event_type", read_only=True)
+    event_start_datetime = serializers.DateTimeField(
+        source="event.start_datetime", read_only=True
+    )
+    event_end_datetime = serializers.DateTimeField(
+        source="event.end_datetime", read_only=True
+    )
+    verification_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AcademicEventCertificate
+        fields = [
+            "id",
+            "certificate_number",
+            "verification_token",
+            "verification_url",
+            "registration",
+            "registration_code",
+            "event",
+            "event_code",
+            "event_title",
+            "event_type",
+            "event_start_datetime",
+            "event_end_datetime",
+            "user",
+            "participant_name",
+            "participant_email",
+            "participant_type",
+            "college_name",
+            "department",
+            "designation_or_roll_no",
+            "university_roll_no",
+            "participant_photo",
+            "issued_date",
+            "qr_code",
+            "certificate_pdf",
+            "is_revoked",
+            "remarks",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "certificate_number",
+            "verification_token",
+            "verification_url",
+            "event",
+            "user",
+            "qr_code",
+            "certificate_pdf",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_participant_photo(self, obj):
+        user = obj.user or obj.registration.user
+        if user and getattr(user, "photo", None):
+            request = self.context.get("request")
+            return request.build_absolute_uri(user.photo.url) if request else user.photo.url
+        return None
+
+    def get_verification_url(self, obj):
+        request = self.context.get("request")
+        base_url = (
+            request.build_absolute_uri("/").rstrip("/")
+            if request
+            else "http://127.0.0.1:8001"
+        )
+        return obj.get_verification_url(base_url=base_url)
