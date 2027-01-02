@@ -1,7 +1,7 @@
 # apps/orders/services/report_service.py
 import calendar
 from collections import defaultdict
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
 
@@ -38,23 +38,28 @@ def resolve_date_range(
     """
     now = timezone.localtime(timezone.now())
     tz = timezone.get_current_timezone()
+    today = now.date()
     period = (period or "monthly").lower().strip()
 
     if start_date and end_date:
-        s_date = datetime.strptime(start_date, "%d-%m-%Y").date()
-        e_date = datetime.strptime(end_date, "%d-%m-%Y").date()
+        s_date = datetime.strptime(start_date, "%Y-%m-%d").date()
+        e_date = datetime.strptime(end_date, "%Y-%m-%d").date()
         start_dt = timezone.make_aware(datetime.combine(s_date, time.min), tz)
         end_dt = timezone.make_aware(datetime.combine(e_date, time.max), tz)
-        return start_dt, end_dt, f"{s_date.strftime('%d %m %Y')} to {e_date.strftime('%d %m %Y')}"
+        return start_dt, end_dt, f"{s_date.strftime('%d %b %Y')} to {e_date.strftime('%d %b %Y')}"
 
-    if period == "quarterly":
+    if period == "weekly":
+        # Current week (Monday to Today) — or use `today - timedelta(days=6)` for rolling 7 days
+        s_date = today - timedelta(days=today.weekday())
+        e_date = today
+        label = f"Weekly ({s_date.strftime('%d %b %Y')} - {e_date.strftime('%d %b %Y')})"
+    elif period == "quarterly":
         quarter = (now.month - 1) // 3 + 1
         first_month = 3 * (quarter - 1) + 1
         last_month = first_month + 2
         last_day = calendar.monthrange(now.year, last_month)[1]
         s_date = now.date().replace(month=first_month, day=1)
         e_date = now.date().replace(month=last_month, day=last_day)
-
         label = f"Q{quarter} {now.year}"
     elif period == "annual":
         s_date = now.date().replace(month=1, day=1)

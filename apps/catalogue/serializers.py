@@ -4,6 +4,7 @@ from django.db import transaction
 from rest_framework import serializers
 
 from .models import *
+from .validators import validate_video_duration
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -71,7 +72,7 @@ class ProductSerializer(serializers.ModelSerializer):
         source="product_type.name", read_only=True, allow_null=True
     )
     uploaded_videos = serializers.ListField(
-        child=serializers.FileField(),
+        child=serializers.FileField(validators=[validate_video_duration]),
         write_only=True,
         required=False,
     )

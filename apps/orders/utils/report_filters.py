@@ -1,7 +1,7 @@
 # utils/report_filters.py
 from datetime import datetime
 
-VALID_REPORT_PERIODS = {"monthly", "quarterly", "annual", "custom"}
+VALID_REPORT_PERIODS = {"weekly","monthly", "quarterly", "annual", "custom"}
 VALID_EXPORT_FORMATS = {"xlsx", "pdf", "csv"}
 
 
