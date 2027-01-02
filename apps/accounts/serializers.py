@@ -3,7 +3,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
-
+from decimal import Decimal
 from .models import *
 
 User = get_user_model()
@@ -611,3 +611,58 @@ class ResetPasswordSerializer(serializers.Serializer):
             )
         validate_password(attrs["new_password"])
         return attrs
+class CustomerManagementSerializer(serializers.ModelSerializer):
+    role_details = RoleSerializer(source="roles", many=True, read_only=True)
+    total_orders = serializers.IntegerField(read_only=True, default=0)
+    total_spent = serializers.DecimalField(
+        max_digits=12, decimal_places=2, read_only=True, default=Decimal("0.00")
+    )
+    is_dealer = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "email",
+            "full_name",
+            "phone",
+            "is_active",
+            "is_approved",
+            "is_dealer",
+            "role_details",
+            "total_orders",
+            "total_spent",
+            "date_joined",
+        ]
+        read_only_fields = fields
+
+    def get_is_dealer(self, obj) -> bool:
+        return any(r.code == "DEALER" and r.is_active for r in obj.roles.all())
+class DealerManagementSerializer(serializers.ModelSerializer):
+    role_details = RoleSerializer(source="roles", many=True, read_only=True)
+    business_address = serializers.SerializerMethodField()
+    total_orders = serializers.IntegerField(read_only=True, default=0)
+    total_spent = serializers.DecimalField(
+        max_digits=12, decimal_places=2, read_only=True, default=Decimal("0.00")
+    )
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "email",
+            "full_name",
+            "phone",
+            "is_active",
+            "is_approved",
+            "role_details",
+            "business_address",
+            "total_orders",
+            "total_spent",
+            "date_joined",
+        ]
+        read_only_fields = fields
+
+    def get_business_address(self, obj):
+        addr = obj.addresses.first()
+        return UserAddressSerializer(addr).data if addr else None

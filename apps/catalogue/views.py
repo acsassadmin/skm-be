@@ -949,13 +949,12 @@ class InventoryView(APIView):
     """
 
     def get_permissions(self):
-        if self.request.method == "GET":
-            return [IsAuthenticated()]
         return [IsAuthenticated()]
 
     @auto_schema(
         summary="Get inventory logs",
         params={
+            "search": str,
             "product_id": int,
             "sku": str,
             "transaction_type": str,
@@ -968,21 +967,26 @@ class InventoryView(APIView):
     def get(self, request):
         queryset = InventoryLog.objects.select_related("product", "performed_by").all()
 
+        search = request.query_params.get("search", "").strip()
         product_id = request.query_params.get("product_id")
-        sku = request.query_params.get("sku")
-        transaction_type = request.query_params.get("transaction_type")
-        reference_id = request.query_params.get("reference_id")
+        sku = request.query_params.get("sku", "").strip()
+        transaction_type = request.query_params.get("transaction_type", "").strip()
+        reference_id = request.query_params.get("reference_id", "").strip()
 
+        if search:
+            queryset = queryset.filter(
+                Q(product__name__icontains=search)
+                | Q(product__sku__icontains=search)
+                | Q(reference_id__icontains=search)
+            )
         if product_id:
             queryset = queryset.filter(product_id=product_id)
         if sku:
-            queryset = queryset.filter(product__sku__iexact=sku.strip())
+            queryset = queryset.filter(product__sku__iexact=sku)
         if transaction_type:
-            queryset = queryset.filter(
-                transaction_type=transaction_type.upper().strip()
-            )
+            queryset = queryset.filter(transaction_type=transaction_type.upper())
         if reference_id:
-            queryset = queryset.filter(reference_id__icontains=reference_id.strip())
+            queryset = queryset.filter(reference_id__icontains=reference_id)
 
         paginator = StandardPagination()
         page = paginator.paginate_queryset(queryset, request)

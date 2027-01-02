@@ -249,6 +249,9 @@ class AcademicEventSerializer(serializers.ModelSerializer):
     college_code = serializers.CharField(
         source="college.college_code", read_only=True, default=None
     )
+    fund_type_display = serializers.CharField(
+        source="get_fund_type_display", read_only=True
+    )
     registered_count = serializers.SerializerMethodField()
     seats_remaining = serializers.SerializerMethodField()
     is_registration_open = serializers.SerializerMethodField()
@@ -260,6 +263,8 @@ class AcademicEventSerializer(serializers.ModelSerializer):
             "event_code",
             "title",
             "event_type",
+            "fund_type",
+            "fund_type_display",
             "department",
             "description",
             "speaker_name",
@@ -380,6 +385,7 @@ class AcademicEventRegistrationSerializer(serializers.ModelSerializer):
             "college_name",
             "department",
             "designation_or_roll_no",
+            "university_roll_no",
             "status",
             "registered_at",
             "updated_at",
