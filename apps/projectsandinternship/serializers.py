@@ -799,6 +799,20 @@ class InternshipRegistrationSerializer(serializers.ModelSerializer):
                 }
             )
 
+        # Prevent a user from registering for the same internship program more than once
+        if program and user and user.is_authenticated:
+            duplicate_qs = InternshipRegistration.objects.filter(
+                user=user, program=program
+            )
+            if self.instance is not None:
+                duplicate_qs = duplicate_qs.exclude(pk=self.instance.pk)
+            if duplicate_qs.exists():
+                raise serializers.ValidationError(
+                    {
+                        "program": "You have already registered for this internship program."
+                    }
+                )
+
         # 3. Resolve dynamic internship_type (from payload or inherited from selected program)
         internship_type = attrs.get(
             "internship_type", getattr(self.instance, "internship_type", None)
