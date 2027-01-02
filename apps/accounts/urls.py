@@ -33,4 +33,6 @@ urlpatterns = [
         BulkStudentImportView.as_view(),
         name="academics-students-bulk-import",
     ),
+    path("customers/", CustomersView.as_view(), name="customers"),
+    path("dealers/", DealersView.as_view(), name="dealers"),
 ]

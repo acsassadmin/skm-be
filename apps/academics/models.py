@@ -141,7 +141,13 @@ class AcademicEvent(models.Model):
         ON_COLLEGE_CAMPUS = "ON_COLLEGE_CAMPUS", "On College Campus"
         ON_COMPANY_CAMPUS = "ON_COMPANY_CAMPUS", "On Company Campus"
         HYBRID = "HYBRID", "Hybrid"
-
+    class FundType(models.TextChoices):
+        SELF_FUNDED = "SELF_FUNDED", "Self-Funded / Participant Fee"
+        COLLEGE_FUNDED = "COLLEGE_FUNDED", "College Sponsored / Funded"
+        GOVT_FUNDED = "GOVT_FUNDED", "Government Funded (AICTE / TNSDC / MSME)"
+        SKM_SPONSORED = "SKM_SPONSORED", "SKM Electronics Sponsored (Free)"
+        INDUSTRY_SPONSORED = "INDUSTRY_SPONSORED", "Industry / CSR Sponsored"
+        OTHER = "OTHER", "Other"
     class EventStatus(models.TextChoices):
         DRAFT = "DRAFT", "Draft"
         UPCOMING = "UPCOMING", "Upcoming (Open for Registration)"
@@ -159,7 +165,12 @@ class AcademicEvent(models.Model):
     )
     department = models.CharField(max_length=120, blank=True, default="", db_index=True)
     description = models.TextField(blank=True, default="")
-
+    fund_type = models.CharField(
+        max_length=30,
+        choices=FundType.choices,
+        default=FundType.SELF_FUNDED,
+        db_index=True,
+    )
     # Resource Person / Speaker Details
     speaker_name = models.CharField(max_length=150)
     speaker_designation = models.CharField(max_length=150, blank=True, default="")
@@ -293,7 +304,13 @@ class AcademicEventRegistration(models.Model):
     college_name = models.CharField(max_length=191)
     department = models.CharField(max_length=120, blank=True, default="")
     designation_or_roll_no = models.CharField(max_length=100, blank=True, default="")
-
+    university_roll_no = models.CharField(
+        max_length=60,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="University registration / roll number (for students)",
+    )
     status = models.CharField(
         max_length=20,
         choices=RegistrationStatus.choices,

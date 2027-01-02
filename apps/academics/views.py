@@ -445,7 +445,9 @@ class AcademicEventView(APIView):
     def get(self, request):
         event_id = request.query_params.get("id")
         is_admin = _is_academic_admin(request.user)
-
+        fund_type = request.query_params.get("fund_type")
+        if fund_type:
+            qs = qs.filter(fund_type=fund_type.upper().strip())
         qs = (
             AcademicEvent.objects.select_related("college", "created_by")
             .annotate(
@@ -503,6 +505,7 @@ class AcademicEventView(APIView):
                 | Q(event_code__icontains=q)
                 | Q(speaker_name__icontains=q)
                 | Q(department__icontains=q)
+                
             )
 
         paginator = StandardPagination()
@@ -684,6 +687,7 @@ class AcademicEventRegistrationView(APIView):
                 | Q(participant_name__icontains=q)
                 | Q(participant_email__icontains=q)
                 | Q(college_name__icontains=q)
+                | Q(university_roll_no__icontains=q)
             )
 
         paginator = StandardPagination()

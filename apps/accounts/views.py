@@ -17,7 +17,10 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
-
+from decimal import Decimal
+from django.db.models import Count, DecimalField, Q, Sum, Value
+from django.db.models.functions import Coalesce
+from orders.models import Order
 from utils.email_service import (
     send_account_activation_email,
     send_account_approval_email,
@@ -1335,3 +1338,365 @@ class BulkStudentImportView(APIView):
             )
         except ValueError as e:
             return error_response(message=str(e))
+class CustomersView(APIView):
+    """
+    GET /api/auth/customers/         -> Paginated list of customers with order stats (?search=, ?min_orders=, ?is_dealer=)
+    GET /api/auth/customers/?id=1    -> Single customer details + order stats
+    PUT /api/auth/customers/?id=1    -> Promote frequent customer to DEALER (and optionally update company_name/gstin)
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    pagination_class = StandardPagination
+
+    def _get_annotated_queryset(self):
+        valid_order_filter = ~Q(
+            orders__status__in=[Order.Status.CANCELLED, Order.Status.REFUNDED]
+        )
+        return (
+            User.objects.filter(roles__code="CUSTOMER", is_active=True)
+            .prefetch_related("roles", "addresses")
+            .annotate(
+                total_orders=Count("orders", filter=valid_order_filter, distinct=True),
+                total_spent=Coalesce(
+                    Sum("orders__total_amount", filter=valid_order_filter),
+                    Value(Decimal("0.00")),
+                    output_field=DecimalField(max_digits=12, decimal_places=2),
+                ),
+            )
+            .distinct()
+            .order_by("-total_orders", "-total_spent", "-date_joined")
+        )
+
+    @auto_schema(
+        summary="List customers with purchase metrics or get single customer by ID",
+        params={
+            "id": int,
+            "search": str,
+            "min_orders": int,
+            "is_dealer": bool,
+            "page": int,
+        },
+        response=CustomerManagementSerializer,
+        many=True,
+    )
+    def get(self, request):
+        queryset = self._get_annotated_queryset()
+
+        user_id = request.query_params.get("id")
+        if user_id:
+            customer = queryset.filter(id=user_id).first()
+            if not customer:
+                return error_response(
+                    message="Customer not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=CustomerManagementSerializer(customer).data,
+                message="Customer retrieved successfully.",
+            )
+
+        search = request.query_params.get("search", "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(full_name__icontains=search)
+                | Q(email__icontains=search)
+                | Q(phone__icontains=search)
+            )
+
+        min_orders = request.query_params.get("min_orders")
+        if min_orders and min_orders.isdigit():
+            queryset = queryset.filter(total_orders__gte=int(min_orders))
+
+        is_dealer = request.query_params.get("is_dealer")
+        if is_dealer is not None and is_dealer != "":
+            if is_dealer.lower() == "true":
+                queryset = queryset.filter(roles__code="DEALER")
+            elif is_dealer.lower() == "false":
+                queryset = queryset.exclude(roles__code="DEALER")
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = CustomerManagementSerializer(page, many=True)
+        return paginator.get_paginated_response(
+            serializer.data,
+            message="Customers retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Convert a frequent customer to DEALER role only",
+        params={"id*": int},
+        response=DealerManagementSerializer,
+    )
+    def put(self, request):
+        user_id = request.query_params.get("id") or request.data.get("id")
+        if not user_id:
+            return error_response(
+                errors={"id": "Query parameter ?id= is required."},
+                message="Customer ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        customer = (
+            User.objects.prefetch_related("roles", "addresses")
+            .filter(id=user_id, roles__code="CUSTOMER")
+            .first()
+        )
+        if not customer:
+            return error_response(
+                message="Customer not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        dealer_role = Role.objects.filter(code="DEALER", is_active=True).first()
+        if not dealer_role:
+            return error_response(
+                message="DEALER role is not configured or inactive.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        company_name = str(request.data.get("company_name", "")).strip()
+        gstin = str(request.data.get("gstin", "")).strip().upper()
+        if gstin and len(gstin) != 15:
+            return error_response(
+                errors={"gstin": "GSTIN must be exactly 15 characters."},
+                message="Validation failed.",
+            )
+
+        with transaction.atomic():
+            # Replace CUSTOMER role with DEALER role only
+            customer.roles.set([dealer_role])
+            customer.is_approved = True
+            customer.save(update_fields=["is_approved"])
+
+            if company_name or gstin:
+                default_addr = customer.addresses.first()
+                if default_addr:
+                    if company_name:
+                        default_addr.company_name = company_name
+                    if gstin:
+                        default_addr.gstin = gstin
+                    default_addr.address_type = UserAddress.AddressType.OFFICE
+                    default_addr.save()
+
+            transaction.on_commit(
+                lambda: send_account_approval_email(
+                    recipient=customer.email,
+                    full_name=customer.full_name,
+                    is_approved=True,
+                    role_name="Dealer",
+                )
+            )
+
+        # Fetch updated dealer with order annotations (since they are no longer in CUSTOMER queryset)
+        valid_order_filter = ~Q(
+            orders__status__in=[Order.Status.CANCELLED, Order.Status.REFUNDED]
+        )
+        updated_dealer = (
+            User.objects.filter(id=customer.id)
+            .prefetch_related("roles", "addresses")
+            .annotate(
+                total_orders=Count("orders", filter=valid_order_filter, distinct=True),
+                total_spent=Coalesce(
+                    Sum("orders__total_amount", filter=valid_order_filter),
+                    Value(Decimal("0.00")),
+                    output_field=DecimalField(max_digits=12, decimal_places=2),
+                ),
+            )
+            .first()
+        )
+
+        return success_response(
+            data=DealerManagementSerializer(updated_dealer).data,
+            message="Customer converted to Dealer successfully.",
+            status_code=status.HTTP_200_OK,
+        )
+class DealersView(APIView):
+    """
+    GET /api/auth/dealers/         -> Paginated list of DEALER accounts (?search=, ?is_approved=, ?is_active=)
+    GET /api/auth/dealers/?id=1    -> Single dealer profile + order metrics
+    PUT /api/auth/dealers/?id=1    -> Approve/revoke dealer, toggle active status, or update company_name/gstin
+    """
+
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    pagination_class = StandardPagination
+
+    def _get_annotated_queryset(self):
+        valid_order_filter = ~Q(
+            orders__status__in=[Order.Status.CANCELLED, Order.Status.REFUNDED]
+        )
+        return (
+            User.objects.filter(roles__code="DEALER")
+            .prefetch_related("roles", "addresses")
+            .annotate(
+                total_orders=Count("orders", filter=valid_order_filter, distinct=True),
+                total_spent=Coalesce(
+                    Sum("orders__total_amount", filter=valid_order_filter),
+                    Value(Decimal("0.00")),
+                    output_field=DecimalField(max_digits=12, decimal_places=2),
+                ),
+            )
+            .distinct()
+            .order_by("is_approved", "-total_orders", "-date_joined")
+        )
+
+    @auto_schema(
+        summary="List dealers or retrieve a single dealer by ID",
+        params={
+            "id": int,
+            "search": str,
+            "is_approved": bool,
+            "is_active": bool,
+            "page": int,
+        },
+        response=DealerManagementSerializer,
+        many=True,
+    )
+    def get(self, request):
+        queryset = self._get_annotated_queryset()
+
+        dealer_id = request.query_params.get("id")
+        if dealer_id:
+            dealer = queryset.filter(id=dealer_id).first()
+            if not dealer:
+                return error_response(
+                    message="Dealer not found.",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+            return success_response(
+                data=DealerManagementSerializer(dealer).data,
+                message="Dealer retrieved successfully.",
+            )
+
+        search = request.query_params.get("search", "").strip()
+        if search:
+            queryset = queryset.filter(
+                Q(full_name__icontains=search)
+                | Q(email__icontains=search)
+                | Q(phone__icontains=search)
+                | Q(addresses__company_name__icontains=search)
+                | Q(addresses__gstin__icontains=search)
+            ).distinct()
+
+        is_approved = request.query_params.get("is_approved")
+        if is_approved is not None and is_approved != "":
+            queryset = queryset.filter(is_approved=is_approved.lower() == "true")
+
+        is_active = request.query_params.get("is_active")
+        if is_active is not None and is_active != "":
+            queryset = queryset.filter(is_active=is_active.lower() == "true")
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = DealerManagementSerializer(page, many=True)
+        return paginator.get_paginated_response(
+            serializer.data,
+            message="Dealers retrieved successfully.",
+        )
+
+    @auto_schema(
+        summary="Approve, revoke, or update a dealer account",
+        params={"id*": int},
+        response=DealerManagementSerializer,
+    )
+    def put(self, request):
+        dealer_id = request.query_params.get("id") or request.data.get("id")
+        if not dealer_id:
+            return error_response(
+                errors={"id": "Query parameter ?id= is required."},
+                message="Dealer ID is required.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        dealer = (
+            User.objects.prefetch_related("roles", "addresses")
+            .filter(id=dealer_id, roles__code="DEALER")
+            .first()
+        )
+        if not dealer:
+            return error_response(
+                message="Dealer not found.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        revoke_dealer = request.data.get("revoke_dealer_role") is True
+        customer_role = None
+        if revoke_dealer:
+            customer_role = Role.objects.filter(code="CUSTOMER", is_active=True).first()
+            if not customer_role:
+                return error_response(
+                    message="CUSTOMER role is not configured or inactive.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+
+        old_approved = dealer.is_approved
+        old_active = dealer.is_active
+
+        gstin = request.data.get("gstin")
+        if gstin is not None:
+            gstin = str(gstin).strip().upper()
+            if gstin and len(gstin) != 15:
+                return error_response(
+                    errors={"gstin": "GSTIN must be exactly 15 characters."},
+                    message="Validation failed.",
+                )
+
+        with transaction.atomic():
+            update_fields = []
+
+            if "is_approved" in request.data:
+                dealer.is_approved = bool(request.data["is_approved"])
+                update_fields.append("is_approved")
+
+            if "is_active" in request.data:
+                dealer.is_active = bool(request.data["is_active"])
+                update_fields.append("is_active")
+
+            if update_fields:
+                dealer.save(update_fields=update_fields)
+
+            # Downgrade DEALER back to CUSTOMER role only
+            if revoke_dealer and customer_role:
+                dealer.roles.set([customer_role])
+
+            # Update company_name / gstin on default address if provided
+            company_name = request.data.get("company_name")
+            if company_name is not None or gstin is not None:
+                default_addr = dealer.addresses.first()
+                if default_addr:
+                    if company_name is not None:
+                        default_addr.company_name = str(company_name).strip()
+                    if gstin is not None:
+                        default_addr.gstin = gstin
+                    default_addr.save()
+
+            if dealer.is_approved != old_approved:
+                transaction.on_commit(
+                    lambda: send_account_approval_email(
+                        recipient=dealer.email,
+                        full_name=dealer.full_name,
+                        is_approved=dealer.is_approved,
+                        role_name="Dealer",
+                    )
+                )
+
+            if dealer.is_active != old_active:
+                transaction.on_commit(
+                    lambda: send_account_activation_email(
+                        recipient=dealer.email,
+                        full_name=dealer.full_name,
+                        is_active=dealer.is_active,
+                    )
+                )
+
+        if revoke_dealer:
+            return success_response(
+                data=UserSerializer(dealer).data,
+                message="Dealer downgraded to Customer role successfully.",
+            )
+
+        updated_dealer = self._get_annotated_queryset().get(id=dealer.id)
+        return success_response(
+            data=DealerManagementSerializer(updated_dealer).data,
+            message="Dealer updated successfully.",
+            status_code=status.HTTP_200_OK,
+        )
