@@ -2,7 +2,7 @@ import threading
 
 from django.contrib.auth import get_user_model
 from rest_framework import status
-from rest_framework.permissions import IsAdminUser
+from rest_framework.permissions import IsAdminUser, AllowAny
 from rest_framework.views import APIView
 
 from utils.email_service import send_announcement_in_background
@@ -230,10 +230,20 @@ class EnquiryAPIView(APIView):
 
 class AnnouncementAPIView(APIView):
     def get_permissions(self):
+        # Allow public access when fetching active landing-page announcements (?landing_page=true)
+        if (
+            self.request.method == "GET"
+            and self.request.query_params.get("landing_page", "").lower() == "true"
+        ):
+            return [AllowAny()]
         return [IsAdminUser()]
 
     def get(self, request, *args, **kwargs):
+        # Automatically deactivate any announcement whose 24-hour landing page window has expired
+        Announcement.objects.sync_expired_landing_pages()
+
         announcement_id = request.query_params.get("id")
+        landing_page_only = request.query_params.get("landing_page", "").lower() == "true"
 
         if announcement_id:
             try:
@@ -248,7 +258,13 @@ class AnnouncementAPIView(APIView):
                 data=serializer.data, message="Announcement retrieved successfully."
             )
 
-        announcements = Announcement.objects.all().order_by("-created_at")
+        if landing_page_only:
+            announcements = Announcement.objects.active_on_landing_page().order_by(
+                "-landing_page_activated_at"
+            )
+        else:
+            announcements = Announcement.objects.all().order_by("-created_at")
+
         announcements = apply_search_and_filters(
             queryset=announcements,
             request=request,
@@ -266,7 +282,6 @@ class AnnouncementAPIView(APIView):
             role_ids = serializer.validated_data.pop("role_ids", [])
             manual_recipients = serializer.validated_data.get("recipients", [])
 
-            # Base queryset: active users with non-empty emails
             users_qs = (
                 User.objects.filter(is_active=True)
                 .exclude(email__isnull=True)
@@ -278,7 +293,6 @@ class AnnouncementAPIView(APIView):
                     users_qs.values_list("email", flat=True).distinct()
                 )
             elif role_ids:
-                # Adjust 'role_id__in' if your User model uses a ManyToMany 'roles' field (e.g. roles__id__in)
                 recipient_emails = list(
                     users_qs.filter(role_id__in=role_ids)
                     .values_list("email", flat=True)
